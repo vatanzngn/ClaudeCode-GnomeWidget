@@ -8,14 +8,49 @@ gi.require_version('Graphene', '1.0')
 gi.require_version('WebKit', '6.0')
 from gi.repository import Gdk, Gio, GLib, Graphene, Gtk, WebKit
 
-APP_ID = 'io.github.claude_asistan'
+APP_ID = 'io.github.claude_assistant'
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser('~')
-WORK = f'{HOME}/.local/share/claude-asistan'
-CONF = f'{HOME}/.config/claude-asistan'
-CACHE = f'{HOME}/.cache/claude-asistan'
+WORK = f'{HOME}/.local/share/claude-assistant'
+CONF = f'{HOME}/.config/claude-assistant'
+CACHE = f'{HOME}/.cache/claude-assistant'
 CLAUDE = shutil.which('claude') or f'{HOME}/.local/bin/claude'
 SHELL_CHARS = set(';&|<>`$()\n\\')
+MEDIA_KEYS = 'org.gnome.settings-daemon.plugins.media-keys'
+# action -> (argument the shortcut runs, name shown in GNOME Settings)
+KEYS = {'toggle': ('--toggle', 'Claude Assistant: open or hide')}
+
+
+def shortcut(action):
+    path = f'/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/claude-assistant-{action}/'
+    return path, Gio.Settings.new_with_path(f'{MEDIA_KEYS}.custom-keybinding', path)
+
+
+def get_keys():
+    paths = Gio.Settings.new(MEDIA_KEYS).get_strv('custom-keybindings')
+    out = {}
+    for action in KEYS:
+        path, item = shortcut(action)
+        out[action] = item.get_string('binding') if path in paths else ''
+    return out
+
+
+def set_key(action, binding):
+    """Shortcuts live in GNOME's own custom shortcuts; an empty binding removes one."""
+    top = Gio.Settings.new(MEDIA_KEYS)
+    path, item = shortcut(action)
+    paths = [p for p in top.get_strv('custom-keybindings') if p != path]
+    if binding:
+        arg, name = KEYS[action]
+        item.set_string('name', name)
+        item.set_string('command', f"{GLib.shell_quote(f'{HOME}/.local/bin/claude-assistant')} {arg}")
+        item.set_string('binding', binding)
+        paths.append(path)
+    else:
+        for key in ('name', 'command', 'binding'):
+            item.reset(key)
+    top.set_strv('custom-keybindings', paths)
+    Gio.Settings.sync()
 
 
 def auto_allowed(tool, data):
@@ -29,13 +64,14 @@ def auto_allowed(tool, data):
 class Chat:
     """One tab: one long-lived `claude -p` process speaking stream-json."""
 
-    def __init__(self, app, tab, model):
+    def __init__(self, app, tab):
         self.app, self.tab, self.pending = app, tab, {}
+        self.closed = self.stopped = False
         with open(f'{CONF}/prompt.md') as f:
             prompt = f.read()
         self.p = subprocess.Popen(
             [CLAUDE, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-             '--permission-mode', 'auto', '--permission-prompt-tool', 'stdio', '--model', model,
+             '--permission-mode', 'auto', '--permission-prompt-tool', 'stdio', '--model', app.model, '--effort', app.effort,
              '--append-system-prompt', prompt, '--strict-mcp-config'],
             cwd=WORK, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         threading.Thread(target=self.read, daemon=True).start()
@@ -49,6 +85,13 @@ class Chat:
 
     def control(self, **request):
         self.write({'type': 'control_request', 'request_id': str(uuid.uuid4()), 'request': request})
+
+    def stop(self):
+        """Interrupt the running turn; the process and the conversation stay."""
+        self.stopped = True
+        for rid in list(self.pending):
+            self.answer(rid, False)
+        self.control(subtype='interrupt')
 
     def send(self, text):
         self.write({'type': 'user', 'message': {'role': 'user', 'content': text}})
@@ -68,6 +111,8 @@ class Chat:
                 pass
 
     def handle(self, m):
+        if self.closed:
+            return False
         kind = m.get('type')
         if kind == 'assistant' and not m.get('parent_tool_use_id'):
             for block in m['message']['content']:
@@ -93,7 +138,10 @@ class Chat:
         elif kind == 'result':
             self.app.busy.discard(self.tab)
             self.app.ui(type='idle', tab=self.tab)
-            if m.get('is_error'):
+            stopped, self.stopped = self.stopped, False
+            if stopped:
+                self.app.ui(type='step', tab=self.tab, text='Stopped')
+            elif m.get('is_error'):
                 self.app.ui(type='error', tab=self.tab, text=str(m.get('result')))
             self.control(subtype='get_usage')
         return False
@@ -112,7 +160,7 @@ class Voice:
         threading.Thread(target=self.meter, daemon=True).start()
 
     def tmux(self, *args):
-        return subprocess.run(['tmux', '-L', 'claude-asistan', '-f', '/dev/null', *args], capture_output=True, text=True).stdout
+        return subprocess.run(['tmux', '-L', 'claude-assistant', '-f', '/dev/null', *args], capture_output=True, text=True).stdout
 
     def screen(self):
         return self.tmux('capture-pane', '-p', '-J', '-t', 'v')
@@ -142,6 +190,18 @@ class Voice:
         text = ' '.join(x for x in out if x)
         return '' if text.startswith('Try "') else text
 
+    def clear(self):
+        """End the recording and empty the input: Space only records on an empty prompt."""
+        for _ in range(30):
+            screen = self.screen()
+            if 'REC' in screen or 'listening' in screen:
+                self.tmux('send-keys', '-t', 'v', 'Escape')
+            elif self.transcript(screen):
+                self.tmux('send-keys', '-t', 'v', 'C-u')
+            else:
+                return
+            time.sleep(0.1)
+
     def status(self, text):
         GLib.idle_add(lambda: self.app.ui(type='voice', text=text) and False)
 
@@ -151,7 +211,7 @@ class Voice:
             time.sleep(0.25)
             if not self.on:
                 if last or started:
-                    self.tmux('send-keys', '-t', 'v', 'Escape')
+                    self.clear()
                     last, started = '', 0.0
                 told = ''
                 continue
@@ -162,7 +222,7 @@ class Voice:
                 state = 'Approve the folder once in the terminal that opened.'
                 if not asked:
                     asked = True
-                    subprocess.Popen(['ptyxis', '--new-window', '--', 'tmux', '-L', 'claude-asistan', 'attach'])
+                    subprocess.Popen(['ptyxis', '--new-window', '--', 'tmux', '-L', 'claude-assistant', 'attach'])
             elif '❯' not in screen:
                 state = 'Starting voice…'
             elif 'REC' not in screen and 'listening' not in screen:
@@ -179,10 +239,9 @@ class Voice:
                     last, since = text, time.time()
                     GLib.idle_add(lambda t=text: self.app.ui(type='partial', text=t) and False)
                 elif text and time.time() - since > 1.8:
-                    self.tmux('send-keys', '-t', 'v', 'Escape')
                     GLib.idle_add(lambda t=text: self.app.said(t) and False)
+                    self.clear()
                     last, started = '', 0.0
-                    time.sleep(0.4)
             if state != told:
                 told = state
                 self.status(state)
@@ -217,8 +276,9 @@ class App(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.win = self.web = self.voice = None
-        self.chats, self.model, self.tab, self.ready = {}, 'sonnet', 0, False
-        self.pinned, self.busy, self.blurred = False, set(), 0.0
+        self.chats, self.tab, self.ready = {}, 0, False
+        self.model, self.effort = 'sonnet', 'high'
+        self.busy, self.blurred = set(), 0.0
         self.resizing = False
 
     def do_startup(self):
@@ -226,10 +286,10 @@ class App(Gtk.Application):
         for d in (WORK, CACHE):
             os.makedirs(d, exist_ok=True)
         css = Gtk.CssProvider()
-        css.load_from_string('window.asistan { background: transparent; box-shadow: none; }')
+        css.load_from_string('window.assistant { background: transparent; box-shadow: none; }')
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.win = Gtk.Window(application=self, decorated=False, title='Claude Assistant')
-        self.win.add_css_class('asistan')
+        self.win.add_css_class('assistant')
         self.win.set_default_size(*self.load_size())
         manager = WebKit.UserContentManager()
         manager.register_script_message_handler('app', None)
@@ -296,13 +356,9 @@ class App(Gtk.Application):
             self.quit()
         elif '--background' in args:
             GLib.timeout_add_seconds(3, lambda: self.refresh_usage() and False)
-        elif '--pin' in args:
-            self.pin(not self.pinned)
-        elif self.pinned:
-            pass
         elif self.win.get_visible():
             self.hide()
-        elif time.time() - self.blurred > 0.6:
+        elif '--toggle' in args or time.time() - self.blurred > 0.6:
             self.present()
         return 0
 
@@ -310,17 +366,13 @@ class App(Gtk.Application):
         if not self.win.get_visible():
             self.resizing = False
             self.win.present()
+            self.web.grab_focus()
+            self.ui(type='open')
             self.set_mic(True)
 
     def hide(self):
         self.set_mic(False)
         self.win.set_visible(False)
-
-    def pin(self, on):
-        self.pinned = on
-        # the shell extension reads the title to keep a pinned window everywhere
-        self.win.set_title('Claude Assistant (pinned)' if on else 'Claude Assistant')
-        self.present() if on else self.hide()
 
     def on_active(self, *_):
         if self.win.is_active():
@@ -329,9 +381,9 @@ class App(Gtk.Application):
             GLib.timeout_add(250, self.blur)
 
     def blur(self):
-        """An unpinned popup closes on an outside click, unless Claude is mid-task."""
+        """The popup closes on an outside click, unless Claude is mid-task."""
         working = any(c.pending for c in self.chats.values()) or self.busy
-        if self.win.get_visible() and not self.win.is_active() and not self.pinned and not working and not self.resizing:
+        if self.win.get_visible() and not self.win.is_active() and not working and not self.resizing:
             self.blurred = time.time()
             self.hide()
         return False
@@ -347,8 +399,18 @@ class App(Gtk.Application):
     def chat(self, tab):
         c = self.chats.get(tab)
         if c is None or c.p.poll() is not None:
-            c = self.chats[tab] = Chat(self, tab, self.model)
+            c = self.chats[tab] = Chat(self, tab)
         return c
+
+    def set_model(self, model, effort):
+        """Applies to running conversations too, from their next answer on."""
+        if (model, effort) == (self.model, self.effort):
+            return
+        self.model, self.effort = model, effort
+        for c in self.chats.values():
+            if c.p.poll() is None:
+                c.control(subtype='set_model', model=model)
+                c.control(subtype='apply_flag_settings', settings={'effortLevel': effort})
 
     def said(self, text):
         """Speech goes to the tab on screen, even while Claude is still working."""
@@ -362,16 +424,35 @@ class App(Gtk.Application):
         if kind == 'ready':
             self.ready = True
             self.ui(type='mic', on=self.voice.on)
+            self.ui(type='keys', **get_keys())
+            families = self.win.get_pango_context().list_families()
+            self.ui(type='fonts', names=sorted((f.get_name() for f in families), key=str.lower))
             try:
                 with open(f'{CONF}/ui.json') as f:
-                    self.ui(**json.load(f), type='settings')
+                    saved = json.load(f)
+                self.set_model(saved.get('model', self.model), saved.get('effort', self.effort))
+                self.ui(**saved, type='settings')
             except (OSError, ValueError):
                 pass
         elif kind == 'settings':
             with open(f'{CONF}/ui.json', 'w') as f:
-                json.dump({'palette': m['palette'], 'size': m['size']}, f)
+                json.dump({k: m[k] for k in ('palette', 'size', 'font', 'model', 'effort', 'local')}, f)
+            self.set_model(m['model'], m['effort'])
             with open(f'{CACHE}/accent', 'w') as f:
                 f.write(m['accent'])
+        elif kind == 'key' and m['action'] in KEYS:
+            binding = m['binding']
+            if not binding or Gtk.accelerator_parse(binding)[0]:
+                set_key(m['action'], binding)
+            self.ui(type='keys', **get_keys())
+        elif kind == 'stop' and m['tab'] in self.chats:
+            self.chats[m['tab']].stop()
+        elif kind == 'close':
+            self.busy.discard(m['tab'])
+            c = self.chats.pop(m['tab'], None)
+            if c:
+                c.closed = True
+                c.p.terminate()
         elif kind == 'send':
             self.tab = m['tab']
             self.said(m['text'])
@@ -379,15 +460,10 @@ class App(Gtk.Application):
             self.tab = m['tab']
         elif kind == 'mic':
             self.set_mic(m['on'])
-        elif kind == 'hide' and not self.pinned:
+        elif kind == 'hide':
             self.hide()
         elif kind == 'answer' and m['tab'] in self.chats:
             self.chats[m['tab']].answer(m['id'], m['allow'])
-        elif kind == 'model':
-            self.model = m['model']
-            for c in self.chats.values():
-                if c.p.poll() is None:
-                    c.control(subtype='set_model', model=self.model)
 
     def refresh_usage(self):
         live = [c for c in self.chats.values() if c.p.poll() is None]
@@ -428,4 +504,8 @@ class App(Gtk.Application):
 
 
 if __name__ == '__main__':
+    if '--unbind' in sys.argv:
+        for action in KEYS:
+            set_key(action, '')
+        sys.exit(0)
     sys.exit(App().run(sys.argv))

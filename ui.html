@@ -5,12 +5,14 @@
 :root{--c1:#e5484d;--c2:#e8622c;--c3:#f5a524;--c4:#f7c948}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:transparent;overflow:hidden;overscroll-behavior:none}
-body{font:14px/1.45 "Adwaita Sans",Cantarell,system-ui,sans-serif;color:#eee}
+body{font:16px/1.45 "Adwaita Sans",Cantarell,system-ui,sans-serif;color:#eee}
 #pop{position:relative;height:100%;display:flex;flex-direction:column;overflow:hidden;isolation:isolate;border:1px solid transparent;border-radius:18px;
  background:linear-gradient(#1b1719f7,#1b1719f7) padding-box,conic-gradient(from var(--a),var(--c1),var(--c2),var(--c3),var(--c4),var(--c1)) border-box;animation:flow 12s linear infinite}
-#pop::before,#pop::after{content:"";position:absolute;z-index:-1;width:240px;height:240px;border-radius:50%;filter:blur(70px);opacity:.16;animation:drift 7s ease-in-out infinite alternate}
-#pop::before{background:var(--c1);top:-90px;left:-60px}
-#pop::after{background:var(--c3);bottom:-110px;right:-20px;animation-delay:-3s}
+#pop::before,#pop::after{content:"";position:absolute;z-index:-1;width:380px;height:380px;background:radial-gradient(closest-side,var(--glow),transparent);opacity:.18;animation:drift 7s ease-in-out infinite alternate}
+#pop::before{--glow:var(--c1);top:-160px;left:-130px}
+#pop::after{--glow:var(--c3);bottom:-180px;right:-90px;animation-delay:-3s}
+#pop.resizing,#pop.resizing::before,#pop.resizing::after{animation-play-state:paused}
+#pop.resizing #log{mask-image:none}
 @keyframes flow{to{--a:360deg}}
 @keyframes drift{to{transform:translate(70px,40px) scale(1.35)}}
 @keyframes shine{to{background-position:-200% 0}}
@@ -19,13 +21,15 @@ body{font:14px/1.45 "Adwaita Sans",Cantarell,system-ui,sans-serif;color:#eee}
 #tabs{display:flex;gap:7px}
 .ws{width:9px;height:9px;border:0;border-radius:99px;background:#ffffff40;cursor:pointer;transition:.22s}
 .ws.sel{width:30px;background:linear-gradient(90deg,var(--c1),var(--c3))}
-#add{position:absolute;right:10px;width:24px;height:24px;border:0;border-radius:50%;background:none;color:#aaa;font-size:18px;cursor:pointer}
-#model{position:absolute;left:12px;width:40px;height:20px;border:1px solid #ffffff1f;border-radius:99px;background:#ffffff0d;cursor:pointer;display:flex;align-items:center;font:600 10px/1 system-ui;color:#ffffff80}
-#model span{flex:1;z-index:1;transition:color .25s}
-#model i{position:absolute;left:1px;top:1px;width:18px;height:16px;border-radius:99px;background:linear-gradient(120deg,color-mix(in srgb,var(--c1),#000 12%),color-mix(in srgb,var(--c2),#000 8%));transition:translate .28s cubic-bezier(.3,1.3,.5,1),background .28s}
-#model[aria-checked=true] i{translate:18px;background:linear-gradient(120deg,var(--c4),var(--c3))}
-#model[aria-checked=false] span:first-of-type{color:#fff}
-#model[aria-checked=true] span:last-of-type{color:#2b1d00}
+#add,#close{position:absolute;right:34px;width:24px;height:24px;border:0;border-radius:50%;background:none;color:#aaa;font-size:18px;cursor:pointer}
+#close{right:9px}
+#add:hover,#close:hover{background:#ffffff14;color:#fff}
+.key{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.key span:last-child{display:flex;gap:6px}
+.key button{border:1px solid #ffffff1f;border-radius:10px;background:#ffffff0d;color:#eee;padding:6px 10px;font:inherit;cursor:pointer}
+.key button.wait{border-color:var(--c3)}
+#model{position:absolute;left:12px;border:0;border-radius:99px;background:none;color:#aaa;font:600 12px/1 inherit;font-family:inherit;padding:5px 7px;cursor:pointer;white-space:nowrap}
+#model:hover{background:#ffffff14;color:#fff}
 #log{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 16px 8px;display:flex;flex-direction:column;gap:10px;scrollbar-width:none;mask-image:linear-gradient(transparent,#000 22px)}
 #log::-webkit-scrollbar{display:none}
 #log>:first-child{margin-top:12px}
@@ -34,31 +38,35 @@ body{font:14px/1.45 "Adwaita Sans",Cantarell,system-ui,sans-serif;color:#eee}
 .ai{align-self:flex-start;background:#ffffff0f;border:1px solid #ffffff14;border-bottom-left-radius:5px}
 .err{align-self:flex-start;background:#e5484d33}
 .live{opacity:.6}
-.step{font-size:12px;color:#9c9498;overflow-wrap:anywhere;animation:in .2s}
+.step{font-size:.82em;color:#9c9498;overflow-wrap:anywhere;animation:in .2s}
 .busy .step:last-child{background:linear-gradient(90deg,#8b8488 35%,#fff 50%,#8b8488 65%) 0 0/200% 100%;-webkit-background-clip:text;color:transparent;animation:shine 1.8s linear infinite}
 .card{flex:none;background:color-mix(in srgb,var(--c3) 8%,transparent);border:1px solid color-mix(in srgb,var(--c3) 40%,transparent);border-radius:14px;padding:12px;animation:in .2s}
-.card pre{background:#0006;border-radius:8px;padding:8px;margin:8px 0;font:12px "Adwaita Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto}
+.card pre{background:#0006;border-radius:8px;padding:8px;margin:8px 0;font:.82em "Adwaita Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto}
 .card div{display:flex;gap:8px}
 .card button{flex:1;border:0;border-radius:10px;padding:7px;font:inherit;font-weight:700;cursor:pointer;background:#ffffff18;color:#eee}
 .card button.ok{background:var(--c3);color:#161200}
-#status{font-size:12px;color:var(--c4);padding:0 16px;overflow-wrap:anywhere}
+#status{font-size:.82em;color:var(--c4);padding:0 16px;overflow-wrap:anywhere}
 form{display:flex;align-items:center;gap:8px;padding:10px 12px;flex:none}
-input{flex:1;min-width:0;height:36px;background:#ffffff0d;border:1px solid #ffffff1f;border-radius:99px;color:#eee;padding:0 14px;font:inherit;outline:none}
-input:focus{border-color:var(--c2)}
+#settings>*{flex:none}
+.field{height:36px;background:#2a2527;border:1px solid #ffffff1f;border-radius:12px;color:#eee;padding:0 12px;font:inherit;outline:none}
+#size{width:90px}
+select.field{appearance:none}
+form input{flex:1;min-width:0;height:36px;background:#ffffff0d;border:1px solid #ffffff1f;border-radius:99px;color:#eee;padding:0 14px;font:inherit;outline:none}
+.field:focus,form input:focus{border-color:var(--c2)}
 .round{width:36px;height:36px;flex:none;border-radius:50%;border:0;cursor:pointer;background:#ffffff10;color:#eee;display:grid;place-items:center;transition:background .12s linear}
 #mic.on{color:#fff;background:color-mix(in srgb,var(--c3) calc(var(--v,0)*100%),color-mix(in srgb,var(--c1),#000 8%))}
 #settings{flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px;animation:in .2s}
 #settings[hidden],#log[hidden]{display:none}
-h3{font-size:12px;font-weight:600;color:#9c9498}
+h3{font-size:.82em;font-weight:600;color:#9c9498}
 .opts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 .opts button{border:1px solid #ffffff1f;border-radius:12px;background:#ffffff0d;color:#eee;padding:8px 12px;font:inherit;cursor:pointer;display:flex;align-items:center;gap:8px}
 .opts button.sel{border-color:var(--c3);background:#ffffff1c}
 .opts i{width:28px;height:14px;border-radius:99px}
 </style></head><body>
 <div id="pop">
- <div id="top"><button id="model" role="switch" aria-checked="false" title="Sonnet / Opus"><i></i><span>S</span><span>O</span></button><div id="tabs"></div><button id="add" title="New conversation">+</button></div>
+ <div id="top"><button id="model" title="Model and effort"></button><div id="tabs"></div><button id="add" title="New conversation">+</button><button id="close" title="Delete this conversation">×</button></div>
  <div id="log"></div>
- <div id="settings" hidden><h3>Color</h3><div class="opts" id="palettes"></div><h3>Text size</h3><div class="opts" id="sizes"></div></div>
+ <div id="settings" hidden><h3>Model</h3><div class="opts" id="models"></div><h3>Effort</h3><div class="opts" id="efforts"></div><h3>Color</h3><div class="opts" id="palettes"></div><h3>Font</h3><select class="field" id="font"><option value="">Default</option></select><h3>Text size</h3><input class="field" id="size" type="number" min="8" max="32" step="1"><h3>Shortcuts</h3><div class="key" data-k="toggle"><span>Open / hide</span></div><h3>While the window is active</h3><div class="key" data-k="prev"><span>Previous conversation</span></div><div class="key" data-k="next"><span>Next conversation</span></div><div class="key" data-k="mic"><span>Microphone on / off</span></div><div class="key" data-k="add"><span>New conversation</span></div><div class="key" data-k="del"><span>Delete conversation</span></div></div>
  <div id="status"></div>
  <form><button type="button" class="round" id="gear" title="Settings">
    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button>
@@ -67,35 +75,93 @@ h3{font-size:12px;font-weight:600;color:#9c9498}
    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></form>
 </div>
 <script>
-const $=s=>document.querySelector(s), log=$('#log'), mic=$('#mic'), input=$('input'), pop=$('#pop');
+const $=s=>document.querySelector(s), log=$('#log'), mic=$('#mic'), input=$('form input'), pop=$('#pop');
 const post=m=>window.webkit.messageHandlers.app.postMessage(JSON.stringify(m));
 function el(tag,cls,text){const d=document.createElement(tag);d.className=cls;if(text!==undefined)d.textContent=text;return d}
-const tabs=[]; let cur=0, live=null;
-function newTab(){const t=el('div','');t.nodes=[el('div','msg ai','Hi there! 👋')];t.busy=false;tabs.push(t)}
+const keys={toggle:''}; let grab=null;
+const tabs=[]; let cur=0, live=null, nextId=0;
+const at=id=>tabs.findIndex(t=>t.cid===id);
+function newTab(){const t=el('div','');t.nodes=[el('div','msg ai','Hi there! 👋')];t.busy=false;t.cid=nextId++;tabs.push(t)}
 function put(i,node){tabs[i].nodes.push(node);if(i===cur){log.insertBefore(node,live&&live.isConnected?live:null);log.scrollTop=1e9}}
 function show(){log.replaceChildren(...tabs[cur].nodes);if(live)log.append(live);log.classList.toggle('busy',tabs[cur].busy);log.scrollTop=1e9;
  $('#tabs').replaceChildren(...tabs.map((_,i)=>{const b=el('button','ws'+(i===cur?' sel':''));b.title='Conversation '+(i+1);b.onclick=()=>go(i);return b}))}
-function go(i){settings(false);cur=i;post({type:'tab',tab:i});show()}
+function go(i){settings(false);cur=i;post({type:'tab',tab:tabs[i].cid});show()}
 function busy(i,v){tabs[i].busy=v;if(i===cur)log.classList.toggle('busy',v)}
 function partial(text){if(!text){live&&live.remove();live=null;return}if(!live){live=el('div','msg me live');log.append(live)}live.textContent=text;log.scrollTop=1e9}
 let level=0,target=0;
 (function smooth(){level+=(target-level)*(target>level?.18:.05);mic.style.setProperty('--v',level.toFixed(3));requestAnimationFrame(smooth)})();
 const PALETTES={Ember:['#e5484d','#e8622c','#f5a524','#f7c948'],Ocean:['#3b6fe0','#2f8fdc','#27b5c9','#5ed3c3'],
  Forest:['#2f9e5b','#4cae4f','#8fbc3a','#c2cf4a'],Violet:['#7c5ce0','#a65bd6','#d4559f','#ec7a8f'],Graphite:['#6b7280','#8b93a1','#aab2bf','#c8ced8']};
-const SIZES={Small:13,Medium:14,Large:16};
-const prefs={palette:'Ember',size:'Medium'};
+const OLD_SIZES={Small:15,Medium:16,Large:18};
+const prefs={palette:'Ember',size:16,font:'',model:'sonnet',effort:'high',local:{prev:'<Alt>Left',next:'<Alt>Right',mic:'',add:'<Alt>c',del:'<Alt>x'}};
+const MODELS={sonnet:'Sonnet',opus:'Opus'},EFFORTS={low:'Low',medium:'Medium',high:'High',xhigh:'XHigh',max:'Max'};
+const save=()=>post({type:'settings',...prefs,accent:PALETTES[prefs.palette][1]});
 function apply(){PALETTES[prefs.palette].forEach((c,i)=>document.documentElement.style.setProperty('--c'+(i+1),c));
- document.body.style.fontSize=SIZES[prefs.size]+'px';
- for(const [box,key] of [['#palettes','palette'],['#sizes','size']])for(const b of $(box).children)b.classList.toggle('sel',b.dataset.v===prefs[key])}
-function option(box,key,name,dot){const b=el('button','');b.type='button';b.dataset.v=name;if(dot){const i=el('i','');i.style.background=dot;b.append(i)}b.append(name);
- b.onclick=()=>{prefs[key]=name;apply();post({type:'settings',...prefs,accent:PALETTES[prefs.palette][1]})};$(box).append(b)}
+ document.body.style.fontSize=prefs.size+'px';
+ document.body.style.fontFamily=prefs.font?JSON.stringify(prefs.font)+',system-ui,sans-serif':'';
+ $('#size').value=prefs.size;$('#font').value=prefs.font;
+ $('#model').textContent=MODELS[prefs.model]+' '+EFFORTS[prefs.effort];
+ for(const [box,key] of [['#palettes','palette'],['#models','model'],['#efforts','effort']])for(const b of $(box).children)b.classList.toggle('sel',b.dataset.v===prefs[key])}
+function option(box,key,name,dot,value=name){const b=el('button','');b.type='button';b.dataset.v=value;if(dot){const i=el('i','');i.style.background=dot;b.append(i)}b.append(name);
+ b.onclick=()=>{prefs[key]=value;apply();save()};$(box).append(b)}
 for(const [name,c] of Object.entries(PALETTES))option('#palettes','palette',name,`linear-gradient(90deg,${c[0]},${c[2]})`);
-for(const name in SIZES)option('#sizes','size',name);
+for(const [v,name] of Object.entries(MODELS))option('#models','model',name,null,v);
+for(const [v,name] of Object.entries(EFFORTS))option('#efforts','effort',name,null,v);
 apply();
-function settings(open){$('#settings').hidden=!open;log.hidden=open;if(!open)log.scrollTop=1e9}
+// "/m opus" and "/e low" typed in the text box
+function command(text){
+ const m=/^\/(m|e)(?:\s+(\S*))?$/i.exec(text);if(!m)return false;
+ const [key,all]=m[1].toLowerCase()==='m'?['model',MODELS]:['effort',EFFORTS],typed=(m[2]||'').toLowerCase();
+ // a first letter or prefix is enough; "m" means medium, "ma" max
+ const v=typed&&Object.keys(all).find(k=>k.startsWith(typed));
+ if(v){prefs[key]=v;apply();save()}
+ else put(cur,el('div','msg err','/'+m[1]+' '+Object.keys(all).join(' | ')));
+ return true}
+$('#size').onchange=e=>{const n=Math.round(Number(e.target.value));if(n>=8&&n<=32){prefs.size=n;save()}apply()};
+$('#font').onchange=e=>{prefs.font=e.target.value;apply();save()};
+apply();
+function settings(open){if(!open&&grab){grab=null;drawKeys()}$('#settings').hidden=!open;log.hidden=open;if(!open)log.scrollTop=1e9}
 $('#gear').onclick=()=>settings($('#settings').hidden);
+const keyName=a=>a?a.replace(/<Control>/,'Ctrl+').replace(/<Alt>/,'Alt+').replace(/<Shift>/,'Shift+').replace(/<Super>/,'Super+').replace(/[^+]+$/,k=>({Left:'←',Right:'→',Up:'↑',Down:'↓'})[k]||(k.length===1?k.toUpperCase():k)):'Not set';
+function drawKeys(){for(const row of document.querySelectorAll('.key')){const k=row.dataset.k,cur=k in prefs.local?prefs.local[k]:keys[k],box=el('span',''),set=el('button',grab===k?'wait':'',grab===k?'Press keys…':keyName(cur));
+ set.type='button';set.onclick=()=>{grab=grab===k?null:k;drawKeys()};box.append(set);
+ if(cur&&grab!==k){const x=el('button','','×');x.type='button';x.title='Remove shortcut';x.onclick=()=>bind(k,'');box.append(x)}
+ row.replaceChildren(row.firstElementChild,box)}}
+// window shortcuts live in ui.json; open/hide is a GNOME global one
+function bind(action,binding){
+ if(!(action in prefs.local)){post({type:'key',action,binding});return}
+ for(const a in prefs.local)if(binding&&prefs.local[a]===binding)prefs.local[a]='';
+ prefs.local[action]=binding;save();drawKeys()}
+function bindingOf(e){
+ let k=null;
+ if(/^[a-z0-9]$/i.test(e.key))k=e.key.toLowerCase();
+ else if(/^(Key|Digit)./.test(e.code))k=e.code.slice(-1).toLowerCase();
+ else if(/^F\d\d?$/.test(e.key))k=e.key;
+ else if(e.code==='Space')k='space';
+ else if(/^Arrow/.test(e.key))k=e.key.slice(5);
+ if(!k||!(e.ctrlKey||e.altKey||e.metaKey||/^F\d/.test(k)))return null;
+ return (e.ctrlKey?'<Control>':'')+(e.altKey?'<Alt>':'')+(e.shiftKey?'<Shift>':'')+(e.metaKey?'<Super>':'')+k}
+function capture(e){
+ e.preventDefault();e.stopPropagation();
+ if(e.key==='Escape'){grab=null;drawKeys();return}
+ const binding=bindingOf(e);if(!binding)return;
+ const action=grab;grab=null;bind(action,binding);drawKeys()}
+function run(action){
+ if(action==='mic'){post({type:'mic',on:!mic.classList.contains('on')});return}
+ if(action==='add'){$('#add').onclick();return}
+ if(action==='del'){$('#close').onclick();return}
+ const next=cur+(action==='next'?1:-1);if(next>=0&&next<tabs.length)go(next)}
+addEventListener('keydown',e=>{if(grab){capture(e);return}
+ const binding=bindingOf(e),action=binding&&Object.keys(prefs.local).find(a=>prefs.local[a]===binding);
+ if(!action)return;e.preventDefault();e.stopPropagation();if(!e.repeat)run(action)},true);
+drawKeys();
 function ui(e){
- if(e.type==='settings'){if(e.palette in PALETTES)prefs.palette=e.palette;if(e.size in SIZES)prefs.size=e.size;apply();return}
+ // unrolls downwards from the top bar
+ if(e.type==='open'){pop.animate([{clipPath:'inset(0 0 100% 0 round 18px)',transform:'translateY(-16px)'},{clipPath:'inset(0 0 0 0 round 18px)',transform:'none'}],{duration:280,easing:'cubic-bezier(.2,.8,.2,1)'});return}
+ if(e.type==='fonts'){$('#font').append(...e.names.map(n=>new Option(n,n)));apply();return}
+ if(e.type==='keys'){keys.toggle=e.toggle;drawKeys();return}
+ if(e.tab!==undefined){e.tab=at(e.tab);if(e.tab<0)return}
+ if(e.type==='settings'){if(e.palette in PALETTES)prefs.palette=e.palette;const size=OLD_SIZES[e.size]||e.size;if(size>=8&&size<=32)prefs.size=size;if(typeof e.font==='string')prefs.font=e.font;if(Object.hasOwn(MODELS,e.model))prefs.model=e.model;if(Object.hasOwn(EFFORTS,e.effort))prefs.effort=e.effort;Object.assign(prefs.local,e.local);apply();drawKeys();return}
  if(e.type==='me'||e.type==='ask')settings(false);
  if(e.type==='me'){partial('');put(e.tab,el('div','msg me',e.text));busy(e.tab,true)}
  else if(e.type==='partial')partial(e.text);
@@ -106,15 +172,24 @@ function ui(e){
  else if(e.type==='voice')$('#status').textContent=e.text;
  else if(e.type==='level')target=e.v;
  else if(e.type==='mic'){mic.classList.toggle('on',e.on);if(!e.on){target=0;partial('');$('#status').textContent=''}}
- else if(e.type==='ask'){const c=el('div','card'),row=el('div','');c.append(el('b','','Allow this '+e.tool+' action?'),el('pre','',e.text),row);
-  for(const [label,allow] of [['Deny',false],['Allow',true]]){const b=el('button',allow?'ok':'',label);b.onclick=()=>{post({type:'answer',tab:e.tab,id:e.id,allow});row.replaceChildren(el('span','step',allow?'✓ Allowed':'✕ Denied'))};row.append(b)}
+ else if(e.type==='ask'){const id=tabs[e.tab].cid;const c=el('div','card'),row=el('div','');c.append(el('b','','Allow this '+e.tool+' action?'),el('pre','',e.text),row);
+  for(const [label,allow] of [['Deny',false],['Allow',true]]){const b=el('button',allow?'ok':'',label);b.onclick=()=>{post({type:'answer',tab:id,id:e.id,allow});row.replaceChildren(el('span','step',allow?'✓ Allowed':'✕ Denied'))};row.append(b)}
   put(e.tab,c)}
 }
 mic.onclick=()=>post({type:'mic',on:!mic.classList.contains('on')});
 $('#add').onclick=()=>{if(tabs.length<8){newTab();go(tabs.length-1)}};
-$('#model').onclick=e=>{const b=e.currentTarget,opus=b.getAttribute('aria-checked')!=='true';b.setAttribute('aria-checked',opus);post({type:'model',model:opus?'opus':'sonnet'})};
-$('form').onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text)return;input.value='';post({type:'send',tab:cur,text})};
-addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('#settings').hidden)settings(false);else post({type:'hide'})});
+$('#close').onclick=()=>{const [gone]=tabs.splice(cur,1);post({type:'close',tab:gone.cid});partial('');const last=!tabs.length;if(last){newTab();post({type:'hide'})}go(Math.min(cur,tabs.length-1))};
+$('#model').onclick=()=>settings($('#settings').hidden);
+$('form').onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text)return;input.value='';if(command(text))return;post({type:'send',tab:tabs[cur].cid,text})};
+addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('#settings').hidden){settings(false);return}
+ // while Claude is working Esc stops it, otherwise it closes the popup
+ const t=tabs[cur];if(!t.busy){post({type:'hide'});return}
+ if(e.repeat)return;post({type:'stop',tab:t.cid});
+ for(const n of t.nodes)if(n.classList.contains('card')&&n.lastChild.querySelector('button'))n.lastChild.replaceChildren(el('span','step','✕ Stopped'))});
+// typing or pasting anywhere in the popup goes to the text box
+addEventListener('keydown',e=>{if(grab||!$('#settings').hidden||document.activeElement===input)return;
+ const paste=e.ctrlKey&&e.key.toLowerCase()==='v';
+ if(paste||(!e.ctrlKey&&!e.altKey&&!e.metaKey&&(e.key.length===1||e.key==='Dead')))input.focus()});
 let swipe=0,locked=false,idle;
 pop.addEventListener('wheel',e=>{
  if(Math.abs(e.deltaX)<=Math.abs(e.deltaY))return;
@@ -123,5 +198,7 @@ pop.addEventListener('wheel',e=>{
  const next=cur+Math.sign(swipe);locked=true;swipe=0;if(next<0||next>=tabs.length)return;
  go(next);log.animate([{transform:`translateX(${e.deltaX>0?60:-60}px)`,opacity:0},{transform:'none',opacity:1}],{duration:200,easing:'ease-out'});
 },{passive:false});
+let settled;
+addEventListener('resize',()=>{pop.classList.add('resizing');log.scrollTop=1e9;clearTimeout(settled);settled=setTimeout(()=>pop.classList.remove('resizing'),200)});
 newTab();show();post({type:'ready'});
 </script></body></html>

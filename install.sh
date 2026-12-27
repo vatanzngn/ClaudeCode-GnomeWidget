@@ -3,10 +3,10 @@
 # Usage: ./install.sh [voice-language]   e.g. ./install.sh turkish
 set -e
 src=$(cd "$(dirname "$0")" && pwd)
-lib=$HOME/.local/lib/claude-asistan
-uuid=claude-asistan@claude-asistan
+lib=$HOME/.local/lib/claude-assistant
+uuid=claude-assistant@claude-assistant
 ext=$HOME/.local/share/gnome-shell/extensions/$uuid
-conf=$HOME/.config/claude-asistan
+conf=$HOME/.config/claude-assistant
 apps=$HOME/.local/share/applications
 
 missing=
@@ -28,7 +28,7 @@ if [ -z "$lang" ]; then
 fi
 case $lang in *[!A-Za-z-]*) echo "Invalid language: $lang" >&2; exit 1 ;; esac
 
-mkdir -p "$lib" "$ext" "$conf" "$apps" "$HOME/.local/bin" "$HOME/.local/share/claude-asistan"
+mkdir -p "$lib" "$ext" "$conf" "$apps" "$HOME/.local/bin" "$HOME/.local/share/claude-assistant"
 install -m644 "$src/app.py" "$src/ui.html" "$lib/"
 install -m644 "$src/extension/extension.js" "$src/extension/metadata.json" "$ext/"
 printf '{ "language": "%s", "prefersReducedMotion": true, "voice": { "enabled": true, "mode": "tap" } }\n' "$lang" > "$conf/voice.json"
@@ -38,13 +38,13 @@ You are the assistant of this computer, shown in a small popup under the GNOME t
 Diagnose with read-only commands first. Explain any change or install before making it. If ~/osconfig.md exists, read it first, follow it, and log the change there. Run each root command as a single plain `pkexec ...` call, after saying what it does.
 P
 # The shell's PATH may not include the directory claude lives in.
-printf '#!/bin/sh\nPATH="$PATH:%s"\nexec /usr/bin/python3 "%s/app.py" "$@"\n' "$(dirname "$(command -v claude)")" "$lib" > "$HOME/.local/bin/claude-asistan"
-chmod +x "$HOME/.local/bin/claude-asistan"
-cat > "$apps/io.github.claude_asistan.desktop" <<D
+printf '#!/bin/sh\nPATH="$PATH:%s"\nexec /usr/bin/python3 "%s/app.py" "$@"\n' "$(dirname "$(command -v claude)")" "$lib" > "$HOME/.local/bin/claude-assistant"
+chmod +x "$HOME/.local/bin/claude-assistant"
+cat > "$apps/io.github.claude_assistant.desktop" <<D
 [Desktop Entry]
 Type=Application
 Name=Claude Assistant
-Exec=$HOME/.local/bin/claude-asistan
+Exec=$HOME/.local/bin/claude-assistant
 Icon=audio-input-microphone
 Terminal=false
 D

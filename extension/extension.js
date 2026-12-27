@@ -5,12 +5,12 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
-const APP_ID = 'io.github.claude_asistan';
+const APP_ID = 'io.github.claude_assistant';
 
-export default class ClaudeAsistanExtension extends Extension {
+export default class ClaudeAssistantExtension extends Extension {
     enable() {
         this._used = 0;
-        this._button = new PanelMenu.Button(0.5, 'Claude Asistan', true);
+        this._button = new PanelMenu.Button(0.5, 'Claude Assistant', true);
         this._ring = new St.DrawingArea({width: 18, height: 18, y_align: 2});
         this._ring.connect('repaint', area => this._draw(area));
         this._button.add_child(this._ring);
@@ -18,15 +18,14 @@ export default class ClaudeAsistanExtension extends Extension {
         this._click = this._button.connect('captured-event', (_a, event) => {
             // 6 = BUTTON_PRESS, 9 = TOUCH_BEGIN
             if (event.type() === 6 || event.type() === 9) {
-                // 4 = Control held
-                this._run(event.get_state() & 4 ? ['--pin'] : []);
+                this._run([]);
                 return true;
             }
             return false;
         });
         Main.panel.addToStatusArea(this.uuid, this._button);
 
-        const dir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'claude-asistan']);
+        const dir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'claude-assistant']);
         GLib.mkdir_with_parents(dir, 0o700);
         this._usage = Gio.File.new_for_path(GLib.build_filenamev([dir, 'usage']));
         this._monitor = this._usage.monitor_file(Gio.FileMonitorFlags.NONE, null);
@@ -50,7 +49,6 @@ export default class ClaudeAsistanExtension extends Extension {
             GLib.source_remove(this._startup);
         this._startup = 0;
         global.display.disconnect(this._created);
-        global.get_window_actors().forEach(a => a.meta_window.disconnectObject(this));
         this._monitor.disconnect(this._changed);
         this._monitor.cancel();
         this._accentMonitor.disconnect(this._accentChanged);
@@ -61,11 +59,11 @@ export default class ClaudeAsistanExtension extends Extension {
     }
 
     _run(args) {
-        const script = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'claude-asistan']);
+        const script = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'claude-assistant']);
         try {
             Gio.Subprocess.new([script, ...args], Gio.SubprocessFlags.NONE);
         } catch (e) {
-            Main.notifyError('Claude Asistan', e.message);
+            Main.notifyError('Claude Assistant', e.message);
         }
     }
 
@@ -82,9 +80,6 @@ export default class ClaudeAsistanExtension extends Extension {
             const frame = win.get_frame_rect();
             win.move_frame(true, area.x + area.width - frame.width - 8, area.y + 8);
             win.make_above();
-            const sync = () => win.get_title()?.endsWith('(pinned)') ? win.stick() : win.unstick();
-            win.connectObject('notify::title', sync, this);
-            sync();
         });
     }
 
