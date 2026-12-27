@@ -1,1 +1,1 @@
-{ "uuid": "claude-assistant@claude-assistant", "name": "Claude Assistant", "description": "Usage ring in the top bar that opens the Claude popup", "shell-version": ["51"] }
+{ "uuid": "claude-assistant@claude-assistant", "name": "Claude Assistant", "description": "Usage ring in the top bar that opens the Claude popup", "shell-version": ["45", "46", "47", "48", "49", "50", "51"] }

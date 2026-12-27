@@ -1,12 +1,13 @@
 #!/usr/bin/python3
 """Claude Assistant: a small top-bar popup around Claude Code."""
-import array, json, math, os, shutil, subprocess, sys, threading, time, uuid
+import array, base64, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
 import gi
 gi.require_version('Gdk', '4.0')
+gi.require_version('GdkPixbuf', '2.0')
 gi.require_version('Gtk', '4.0')
 gi.require_version('Graphene', '1.0')
 gi.require_version('WebKit', '6.0')
-from gi.repository import Gdk, Gio, GLib, Graphene, Gtk, WebKit
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gtk, WebKit
 
 APP_ID = 'io.github.claude_assistant'
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -15,6 +16,11 @@ WORK = f'{HOME}/.local/share/claude-assistant'
 CONF = f'{HOME}/.config/claude-assistant'
 CACHE = f'{HOME}/.cache/claude-assistant'
 CLAUDE = shutil.which('claude') or f'{HOME}/.local/bin/claude'
+PROMPT = """You are the assistant of this computer, shown in a small popup under the GNOME top bar. The user usually speaks by voice dictation, so expect transcription errors; ask when a request is ambiguous. Reply in the user's language, short, in plain text without markdown.
+Diagnose with read-only commands first. Explain any change or install before making it. If ~/.claude/osconfig.md exists, read it first, follow it, and log the change there. Run each root command as a single plain `pkexec ...` call, after saying what it does."""
+# the first one installed shows the folder trust question
+TERMINALS = (('ptyxis', '--new-window', '--'), ('kgx', '--'), ('gnome-terminal', '--'), ('xdg-terminal-exec',),
+             ('konsole', '-e'), ('xterm', '-e'))
 SHELL_CHARS = set(';&|<>`$()\n\\')
 MEDIA_KEYS = 'org.gnome.settings-daemon.plugins.media-keys'
 # action -> (argument the shortcut runs, name shown in GNOME Settings)
@@ -43,7 +49,7 @@ def set_key(action, binding):
     if binding:
         arg, name = KEYS[action]
         item.set_string('name', name)
-        item.set_string('command', f"{GLib.shell_quote(f'{HOME}/.local/bin/claude-assistant')} {arg}")
+        item.set_string('command', f"/usr/bin/python3 {GLib.shell_quote(f'{HERE}/app.py')} {arg}")
         item.set_string('binding', binding)
         paths.append(path)
     else:
@@ -61,18 +67,61 @@ def auto_allowed(tool, data):
     return cmd.startswith('pkexec ') and not SHELL_CHARS & set(cmd)
 
 
+def setup_problem():
+    """Why Claude Code cannot be used yet, or '' when it is ready."""
+    if not os.access(CLAUDE, os.X_OK):
+        return 'Claude Code is not installed.'
+    try:
+        out = subprocess.run([CLAUDE, 'auth', 'status'], capture_output=True, text=True, timeout=20).stdout
+        if json.loads(out).get('loggedIn') is False:
+            return 'Claude Code is not logged in. Run "claude" in a terminal and log in first.'
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass  # unknown: let Claude Code report its own error
+    return ''
+
+
+def first_run():
+    """Default settings, for installs that did not go through install.sh."""
+    os.makedirs(CONF, exist_ok=True)
+    lang = re.split('[_.]', os.environ.get('LANG', ''))[0]
+    if not lang.isalpha() or lang in ('C', 'POSIX'):
+        lang = 'en'
+    for name, text in (('voice.json', json.dumps({'language': lang, 'prefersReducedMotion': True,
+                                                  'voice': {'enabled': True, 'mode': 'tap'}})), ('prompt.md', PROMPT)):
+        if not os.path.exists(f'{CONF}/{name}'):
+            with open(f'{CONF}/{name}', 'w') as f:
+                f.write(text + '\n')
+
+
+def image_url(data):
+    """Any picture as a data URL the API accepts: at most 2000px a side and a few MB."""
+    loader = GdkPixbuf.PixbufLoader()
+    loader.write(data)
+    loader.close()
+    pix = loader.get_pixbuf().apply_embedded_orientation()
+    scale = 2000 / max(pix.get_width(), pix.get_height())
+    if scale < 1:
+        pix = pix.scale_simple(max(1, round(pix.get_width() * scale)), max(1, round(pix.get_height() * scale)),
+                               GdkPixbuf.InterpType.BILINEAR)
+    kind, out = 'png', pix.save_to_bufferv('png', [], [])[1]
+    if len(out) > 3_500_000:
+        kind, out = 'jpeg', pix.save_to_bufferv('jpeg', ['quality'], ['90'])[1]
+    return f'data:image/{kind};base64,{base64.b64encode(out).decode()}'
+
+
 class Chat:
     """One tab: one long-lived `claude -p` process speaking stream-json."""
 
-    def __init__(self, app, tab):
+    def __init__(self, app, tab, session=None):
         self.app, self.tab, self.pending = app, tab, {}
+        self.session = session
         self.closed = self.stopped = False
         with open(f'{CONF}/prompt.md') as f:
             prompt = f.read()
         self.p = subprocess.Popen(
             [CLAUDE, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
              '--permission-mode', 'auto', '--permission-prompt-tool', 'stdio', '--model', app.model, '--effort', app.effort,
-             '--append-system-prompt', prompt, '--strict-mcp-config'],
+             '--append-system-prompt', prompt, '--strict-mcp-config', *(['--resume', session] if session else [])],
             cwd=WORK, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         threading.Thread(target=self.read, daemon=True).start()
 
@@ -86,6 +135,16 @@ class Chat:
     def control(self, **request):
         self.write({'type': 'control_request', 'request_id': str(uuid.uuid4()), 'request': request})
 
+    def idle(self):
+        """Nothing running or waiting, so the process can be ended and resumed later."""
+        if not self.session or self.pending or self.tab in self.app.busy:
+            return False
+        try:  # a background command would die with the process
+            tasks = f'/proc/{self.p.pid}/task'
+            return not any(open(f'{tasks}/{t}/children').read().strip() for t in os.listdir(tasks))
+        except OSError:
+            return False
+
     def stop(self):
         """Interrupt the running turn; the process and the conversation stay."""
         self.stopped = True
@@ -93,8 +152,17 @@ class Chat:
             self.answer(rid, False)
         self.control(subtype='interrupt')
 
-    def send(self, text):
-        self.write({'type': 'user', 'message': {'role': 'user', 'content': text}})
+    def send(self, text, images=()):
+        content = text
+        if images:
+            content = []
+            for url in images:
+                head, data = url.split(',', 1)
+                source = {'type': 'base64', 'media_type': head[5:].split(';')[0], 'data': data}
+                content.append({'type': 'image', 'source': source})
+            if text:
+                content.append({'type': 'text', 'text': text})
+        self.write({'type': 'user', 'message': {'role': 'user', 'content': content}})
 
     def answer(self, rid, allow):
         data = self.pending.pop(rid, None)
@@ -109,10 +177,20 @@ class Chat:
                 GLib.idle_add(self.handle, json.loads(line))
             except json.JSONDecodeError:
                 pass
+        self.p.wait()
+        GLib.idle_add(self.ended)
+
+    def ended(self):
+        if not self.closed and self.tab in self.app.busy:
+            self.app.busy.discard(self.tab)
+            self.app.ui(type='idle', tab=self.tab)
+            self.app.ui(type='error', tab=self.tab, text=setup_problem() or 'Claude stopped. Send again to restart.')
+        return False
 
     def handle(self, m):
         if self.closed:
             return False
+        self.session = m.get('session_id') or self.session
         kind = m.get('type')
         if kind == 'assistant' and not m.get('parent_tool_use_id'):
             for block in m['message']['content']:
@@ -143,8 +221,33 @@ class Chat:
                 self.app.ui(type='step', tab=self.tab, text='Stopped')
             elif m.get('is_error'):
                 self.app.ui(type='error', tab=self.tab, text=str(m.get('result')))
+            if not stopped:
+                self.app.chime()
+                with open(f'{CACHE}/done', 'w') as f:  # the top bar ring glows
+                    f.write(str(time.time()))
             self.control(subtype='get_usage')
         return False
+
+
+def media_playing():
+    """True while any player (browser, Spotify, ...) reports over MPRIS that it is playing."""
+    def call(name, path, interface, method, args):
+        return Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            name, path, interface, method, args, None, Gio.DBusCallFlags.NONE, 200, None).unpack()[0]
+    try:
+        names = call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'ListNames', None)
+    except GLib.Error:
+        return False
+    for name in names:
+        if not name.startswith('org.mpris.MediaPlayer2.'):
+            continue
+        try:
+            if call(name, '/org/mpris/MediaPlayer2', 'org.freedesktop.DBus.Properties', 'Get',
+                    GLib.Variant('(ss)', ('org.mpris.MediaPlayer2.Player', 'PlaybackStatus'))) == 'Playing':
+                return True
+        except GLib.Error:  # a player that is closing or hung
+            pass
+    return False
 
 
 class Voice:
@@ -155,6 +258,7 @@ class Voice:
     """
 
     def __init__(self, app):
+        self.done = 0.0  # when Alt asked to send
         self.app, self.on = app, False
         threading.Thread(target=self.loop, daemon=True).start()
         threading.Thread(target=self.meter, daemon=True).start()
@@ -205,8 +309,13 @@ class Voice:
     def status(self, text):
         GLib.idle_add(lambda: self.app.ui(type='voice', text=text) and False)
 
+    def submit(self):
+        self.done = 0.0
+        GLib.idle_add(lambda: self.app.ui(type='submit') and False)
+
     def loop(self):
         last, since, asked, started, told = '', 0.0, False, 0.0, ''
+        ready, checked, problem = False, 0.0, ''
         while True:
             time.sleep(0.25)
             if not self.on:
@@ -215,14 +324,29 @@ class Voice:
                     last, started = '', 0.0
                 told = ''
                 continue
+            if not ready:
+                if time.time() - checked > 5:
+                    problem, checked = setup_problem(), time.time()
+                    ready = not problem
+                if problem:
+                    if problem != told:
+                        told = problem
+                        self.status(problem)
+                    continue
             self.start()
             screen = self.screen()
+            if self.done and 'REC' not in screen and 'listening' not in screen:
+                self.submit()
             state = ''
             if 'Trust this folder' in screen:
                 state = 'Approve the folder once in the terminal that opened.'
                 if not asked:
                     asked = True
-                    subprocess.Popen(['ptyxis', '--new-window', '--', 'tmux', '-L', 'claude-assistant', 'attach'])
+                    term = next((t for t in TERMINALS if shutil.which(t[0])), None)
+                    if term:
+                        subprocess.Popen([*term, 'tmux', '-L', 'claude-assistant', 'attach'])
+                if not any(shutil.which(t[0]) for t in TERMINALS):
+                    state = 'No terminal found. Run: tmux -L claude-assistant attach'
             elif '❯' not in screen:
                 state = 'Starting voice…'
             elif 'REC' not in screen and 'listening' not in screen:
@@ -238,10 +362,13 @@ class Voice:
                 if text != last:
                     last, since = text, time.time()
                     GLib.idle_add(lambda t=text: self.app.ui(type='partial', text=t) and False)
-                elif text and time.time() - since > 1.8:
-                    GLib.idle_add(lambda t=text: self.app.said(t) and False)
-                    self.clear()
-                    last, started = '', 0.0
+                # after Alt, wait a moment for the last words to arrive
+                elif (time.time() - max(since, self.done) > 0.5 if self.done else text and time.time() - since > 2.0):
+                    if text:
+                        GLib.idle_add(lambda t=text: self.app.ui(type='heard', text=t) and False)
+                        self.clear()
+                        last, started = '', 0.0
+                    self.submit()
             if state != told:
                 told = state
                 self.status(state)
@@ -276,8 +403,13 @@ class App(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.win = self.web = self.voice = None
+        self.sound = ''  # own answer chime; empty means done.wav
+        self.picking = False  # the file dialog is open
+        self.volume = 100  # answer chime, percent; 0 is silent
         self.chats, self.tab, self.ready = {}, 0, False
+        self.sessions, self.hidden_at = {}, time.time()  # conversations put to sleep
         self.model, self.effort = 'sonnet', 'high'
+        self.limits = {}  # plan usage, shown in the settings
         self.busy, self.blurred = set(), 0.0
         self.resizing = False
 
@@ -285,8 +417,10 @@ class App(Gtk.Application):
         Gtk.Application.do_startup(self)
         for d in (WORK, CACHE):
             os.makedirs(d, exist_ok=True)
+        first_run()
         css = Gtk.CssProvider()
-        css.load_from_string('window.assistant { background: transparent; box-shadow: none; }')
+        # not fully transparent: GTK never sends an empty first frame, so the popup would stay invisible
+        css.load_from_string('window.assistant { background: rgba(0, 0, 0, 0.01); box-shadow: none; }')
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.win = Gtk.Window(application=self, decorated=False, title='Claude Assistant')
         self.win.add_css_class('assistant')
@@ -303,6 +437,9 @@ class App(Gtk.Application):
         overlay = Gtk.Overlay(child=self.web)
         overlay.add_overlay(self.grip())
         self.win.set_child(overlay)
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect('key-pressed', self.on_key)
+        self.win.add_controller(keys)
         for side in ('width', 'height'):
             self.win.connect(f'notify::default-{side}', self.save_size)
         self.win.connect('close-request', lambda *_: self.hide() or True)
@@ -310,6 +447,45 @@ class App(Gtk.Application):
         self.voice = Voice(self)
         self.hold()
         GLib.timeout_add_seconds(300, self.refresh_usage)
+        self.playing = False
+        GLib.timeout_add_seconds(1, self.watch_media)
+        GLib.timeout_add_seconds(60, self.nap)
+
+    def on_key(self, _controller, keyval, _code, state):
+        """Ctrl+V with a picture or picture files attaches them; text pastes as usual."""
+        if not state & Gdk.ModifierType.CONTROL_MASK or Gdk.keyval_to_lower(keyval) != Gdk.KEY_v:
+            return False
+        clipboard, tab = self.win.get_clipboard(), self.tab
+        formats = clipboard.get_formats()
+        if formats.contain_gtype(Gdk.FileList):
+            clipboard.read_value_async(Gdk.FileList, GLib.PRIORITY_DEFAULT, None, self.pasted_files, tab)
+        elif formats.contain_gtype(Gdk.Texture) and not any(
+                m.startswith('text/plain') for m in formats.get_mime_types() or []):
+            clipboard.read_texture_async(None, self.pasted_texture, tab)
+        else:
+            return False
+        return True
+
+    def attach(self, tab, data):
+        self.ui(type='image', tab=tab, url=image_url(data))
+
+    def pasted_texture(self, clipboard, result, tab):
+        try:
+            self.attach(tab, clipboard.read_texture_finish(result).save_to_png_bytes().get_data())
+        except GLib.Error as e:
+            self.ui(type='error', tab=tab, text=f'Could not paste the picture: {e.message}')
+
+    def pasted_files(self, clipboard, result, tab):
+        try:
+            for f in clipboard.read_value_finish(result).get_files():
+                kind = Gio.content_type_guess(f.get_basename(), None)[0]
+                if f.get_path() and kind.startswith('image/'):
+                    with open(f.get_path(), 'rb') as image:
+                        self.attach(tab, image.read())
+                else:
+                    self.ui(type='error', tab=tab, text=f'Not a picture: {f.get_basename()}')
+        except (GLib.Error, OSError) as e:
+            self.ui(type='error', tab=tab, text=f'Could not paste the picture: {e}')
 
     def load_size(self):
         try:
@@ -367,12 +543,14 @@ class App(Gtk.Application):
             self.resizing = False
             self.win.present()
             self.web.grab_focus()
-            self.ui(type='open')
-            self.set_mic(True)
+            # the mic would hear the video or music, so it starts off then
+            self.playing = media_playing()
+            self.set_mic(not self.playing)
 
     def hide(self):
         self.set_mic(False)
         self.win.set_visible(False)
+        self.hidden_at = time.time()
 
     def on_active(self, *_):
         if self.win.is_active():
@@ -383,13 +561,37 @@ class App(Gtk.Application):
     def blur(self):
         """The popup closes on an outside click, unless Claude is mid-task."""
         working = any(c.pending for c in self.chats.values()) or self.busy
-        if self.win.get_visible() and not self.win.is_active() and not working and not self.resizing:
+        if self.win.get_visible() and not self.win.is_active() and not working and not self.resizing and not self.picking:
             self.blurred = time.time()
             self.hide()
         return False
 
+    def watch_media(self):
+        """Turns the mic off when playback starts; turning it back on by hand stays possible."""
+        if self.win.get_visible():
+            playing = media_playing()
+            if playing and not self.playing and self.voice.on:
+                self.set_mic(False)
+            self.playing = playing
+        return True
+
+    def nap(self):
+        """Hidden for 5 minutes: end the voice session and idle conversations to free memory."""
+        if self.win.get_visible() or time.time() - self.hidden_at < 300:
+            return True
+        if not self.voice.on:
+            self.voice.stop()  # it starts again with the mic
+        for tab, c in list(self.chats.items()):
+            if c.p.poll() is None and c.idle():
+                self.sessions[tab] = c.session
+                c.closed = True
+                c.p.terminate()
+                del self.chats[tab]
+        return True
+
     def set_mic(self, on):
         self.voice.on = on
+        self.voice.done = 0.0
         self.ui(type='mic', on=on)
 
     def ui(self, **event):
@@ -399,8 +601,37 @@ class App(Gtk.Application):
     def chat(self, tab):
         c = self.chats.get(tab)
         if c is None or c.p.poll() is not None:
-            c = self.chats[tab] = Chat(self, tab)
+            session = c.session if c else self.sessions.pop(tab, None)
+            c = self.chats[tab] = Chat(self, tab, session)
         return c
+
+    def chime(self):
+        if self.volume <= 0:
+            return
+        own = os.path.expanduser(self.sound)
+        subprocess.Popen(['pw-play', f'--volume={min(self.volume, 100) / 100}',
+                          own if os.path.isfile(own) else f'{HERE}/done.wav'])
+
+    def browse(self):
+        """Pick the answer sound; the popup must not close while the dialog has focus."""
+        if self.picking:
+            return
+        self.picking = True
+        audio = Gtk.FileFilter(name='Audio')
+        audio.add_mime_type('audio/*')
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(audio)
+        Gtk.FileDialog(title='Answer sound', filters=filters).open(self.win, None, self.picked)
+
+    def picked(self, dialog, result):
+        self.picking = False
+        try:
+            path = dialog.open_finish(result).get_path()
+        except GLib.Error:  # cancelled
+            path = None
+        self.win.present()
+        if path:
+            self.ui(type='sound', path=path)
 
     def set_model(self, model, effort):
         """Applies to running conversations too, from their next answer on."""
@@ -412,11 +643,16 @@ class App(Gtk.Application):
                 c.control(subtype='set_model', model=model)
                 c.control(subtype='apply_flag_settings', settings={'effortLevel': effort})
 
-    def said(self, text):
+    def said(self, text, images=()):
         """Speech goes to the tab on screen, even while Claude is still working."""
-        self.ui(type='me', tab=self.tab, text=text)
+        self.ui(type='me', tab=self.tab, text=text, images=list(images))
         self.busy.add(self.tab)
-        self.chat(self.tab).send(text)
+        try:
+            self.chat(self.tab).send(text, images)
+        except OSError:
+            self.busy.discard(self.tab)
+            self.ui(type='idle', tab=self.tab)
+            self.ui(type='error', tab=self.tab, text=setup_problem() or 'Claude could not be started.')
 
     def on_message(self, _manager, value):
         m = json.loads(value.to_string())
@@ -425,21 +661,33 @@ class App(Gtk.Application):
             self.ready = True
             self.ui(type='mic', on=self.voice.on)
             self.ui(type='keys', **get_keys())
+            self.show_usage()
             families = self.win.get_pango_context().list_families()
             self.ui(type='fonts', names=sorted((f.get_name() for f in families), key=str.lower))
             try:
                 with open(f'{CONF}/ui.json') as f:
                     saved = json.load(f)
                 self.set_model(saved.get('model', self.model), saved.get('effort', self.effort))
+                self.sound = saved.get('sound', '')
+                self.volume = saved.get('volume', self.volume)
                 self.ui(**saved, type='settings')
             except (OSError, ValueError):
                 pass
         elif kind == 'settings':
             with open(f'{CONF}/ui.json', 'w') as f:
-                json.dump({k: m[k] for k in ('palette', 'size', 'font', 'model', 'effort', 'local')}, f)
+                json.dump({k: m[k] for k in ('palette', 'size', 'font', 'model', 'effort', 'local', 'sound', 'volume')}, f)
+            heard = (self.sound, self.volume)
+            self.sound, self.volume = m['sound'], m['volume']
+            if heard != (self.sound, self.volume):
+                self.chime()  # let the new setting be heard
             self.set_model(m['model'], m['effort'])
             with open(f'{CACHE}/accent', 'w') as f:
                 f.write(m['accent'])
+        elif kind == 'usage':
+            self.show_usage()  # what is known now, then a fresh answer
+            self.refresh_usage()
+        elif kind == 'browse':
+            self.browse()
         elif kind == 'key' and m['action'] in KEYS:
             binding = m['binding']
             if not binding or Gtk.accelerator_parse(binding)[0]:
@@ -449,15 +697,18 @@ class App(Gtk.Application):
             self.chats[m['tab']].stop()
         elif kind == 'close':
             self.busy.discard(m['tab'])
+            self.sessions.pop(m['tab'], None)
             c = self.chats.pop(m['tab'], None)
             if c:
                 c.closed = True
                 c.p.terminate()
         elif kind == 'send':
             self.tab = m['tab']
-            self.said(m['text'])
+            self.said(m['text'], m.get('images', []))
         elif kind == 'tab':
             self.tab = m['tab']
+        elif kind == 'done':
+            self.voice.done = time.time()
         elif kind == 'mic':
             self.set_mic(m['on'])
         elif kind == 'hide':
@@ -496,9 +747,19 @@ class App(Gtk.Application):
         finally:
             timer.cancel()
 
+    def show_usage(self):
+        self.ui(type='usage', limits=self.limits)
+        return False
+
     def save_usage(self, limits):
-        used = (limits.get('five_hour') or {}).get('utilization')
+        self.limits = {k: {'used': v.get('utilization'), 'resets': v.get('resets_at')}
+                       for k in ('five_hour', 'seven_day') if (v := limits.get(k))}
+        GLib.idle_add(self.show_usage)  # may be called from the query thread
+        five = limits.get('five_hour') or {}
+        used = five.get('utilization')
         if used is not None:
+            with open(f'{CACHE}/resets', 'w') as f:  # before usage, which the shell watches
+                f.write(five.get('resets_at') or '')
             with open(f'{CACHE}/usage', 'w') as f:
                 f.write(str(used))
 
