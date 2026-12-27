@@ -98,4 +98,4 @@ Assistant instructions are in `~/.config/claude-assistant/prompt.md`.
 
 ## License
 
-MIT
+[GPL-3.0-or-later](LICENSE)
