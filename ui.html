@@ -50,7 +50,10 @@ body{font:16px/1.45 "Adwaita Sans",Cantarell,system-ui,sans-serif;color:#eee}
 #shots:empty{display:none}
 #shots span{position:relative}
 #shots img{display:block;height:130px;max-width:260px;object-fit:cover;border-radius:10px;border:1px solid #ffffff1f}
-#shots button{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border:0;border-radius:50%;background:#000c;color:#fff;cursor:pointer;line-height:1}
+#shots button{position:absolute;top:6px;right:6px;width:22px;height:22px;border:0;border-radius:50%;background:#0009;font-size:0;cursor:pointer;transition:background .15s}
+#shots button::before,#shots button::after{content:"";position:absolute;left:6px;top:10px;width:10px;height:2px;border-radius:2px;background:#fff;transform:rotate(45deg)}
+#shots button::after{transform:rotate(-45deg)}
+#shots button:hover{background:var(--c1)}
 .msg img{display:block;max-width:100%;max-height:300px;border-radius:9px}
 .msg img+img{margin-top:6px}
 form{display:flex;align-items:center;gap:8px;padding:10px 12px;flex:none}

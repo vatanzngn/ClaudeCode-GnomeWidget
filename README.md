@@ -4,6 +4,8 @@ A small popup under the GNOME top bar that talks to [Claude Code](https://claude
 
 Unofficial project, not affiliated with or endorsed by Anthropic.
 
+<p><img src="docs/desktop.png" alt="The popup open under the top bar of a GNOME desktop"></p>
+
 <p>
   <img src="docs/screenshot.png" width="340" alt="A conversation in the popup, with live dictation">
   <img src="docs/approve.png" width="340" alt="Approving a command in the popup">
