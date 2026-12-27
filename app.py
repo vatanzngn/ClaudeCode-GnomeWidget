@@ -1,0 +1,431 @@
+#!/usr/bin/python3
+"""Claude Assistant: a small top-bar popup around Claude Code."""
+import array, json, math, os, shutil, subprocess, sys, threading, time, uuid
+import gi
+gi.require_version('Gdk', '4.0')
+gi.require_version('Gtk', '4.0')
+gi.require_version('Graphene', '1.0')
+gi.require_version('WebKit', '6.0')
+from gi.repository import Gdk, Gio, GLib, Graphene, Gtk, WebKit
+
+APP_ID = 'io.github.claude_asistan'
+HERE = os.path.dirname(os.path.abspath(__file__))
+HOME = os.path.expanduser('~')
+WORK = f'{HOME}/.local/share/claude-asistan'
+CONF = f'{HOME}/.config/claude-asistan'
+CACHE = f'{HOME}/.cache/claude-asistan'
+CLAUDE = shutil.which('claude') or f'{HOME}/.local/bin/claude'
+SHELL_CHARS = set(';&|<>`$()\n\\')
+
+
+def auto_allowed(tool, data):
+    """Opt-in: a single plain pkexec command is gated by the system password dialog itself."""
+    if not os.path.exists(f'{CONF}/auto-pkexec'):
+        return False
+    cmd = data.get('command', '') if tool == 'Bash' else ''
+    return cmd.startswith('pkexec ') and not SHELL_CHARS & set(cmd)
+
+
+class Chat:
+    """One tab: one long-lived `claude -p` process speaking stream-json."""
+
+    def __init__(self, app, tab, model):
+        self.app, self.tab, self.pending = app, tab, {}
+        with open(f'{CONF}/prompt.md') as f:
+            prompt = f.read()
+        self.p = subprocess.Popen(
+            [CLAUDE, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+             '--permission-mode', 'auto', '--permission-prompt-tool', 'stdio', '--model', model,
+             '--append-system-prompt', prompt, '--strict-mcp-config'],
+            cwd=WORK, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def write(self, obj):
+        try:
+            self.p.stdin.write(json.dumps(obj) + '\n')
+            self.p.stdin.flush()
+        except (BrokenPipeError, ValueError):
+            self.app.ui(type='error', tab=self.tab, text='Claude stopped. Send again to restart.')
+
+    def control(self, **request):
+        self.write({'type': 'control_request', 'request_id': str(uuid.uuid4()), 'request': request})
+
+    def send(self, text):
+        self.write({'type': 'user', 'message': {'role': 'user', 'content': text}})
+
+    def answer(self, rid, allow):
+        data = self.pending.pop(rid, None)
+        if data is None:
+            return
+        reply = {'behavior': 'allow', 'updatedInput': data} if allow else {'behavior': 'deny', 'message': 'The user denied this.'}
+        self.write({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': rid, 'response': reply}})
+
+    def read(self):
+        for line in self.p.stdout:
+            try:
+                GLib.idle_add(self.handle, json.loads(line))
+            except json.JSONDecodeError:
+                pass
+
+    def handle(self, m):
+        kind = m.get('type')
+        if kind == 'assistant' and not m.get('parent_tool_use_id'):
+            for block in m['message']['content']:
+                if block['type'] == 'text' and block['text'].strip():
+                    self.app.ui(type='ai', tab=self.tab, text=block['text'].strip())
+                elif block['type'] == 'tool_use':
+                    what = block['input'].get('description') or block['name']
+                    self.app.ui(type='step', tab=self.tab, text=what)
+        elif kind == 'control_request' and m['request'].get('subtype') == 'can_use_tool':
+            req, rid = m['request'], m['request_id']
+            self.pending[rid] = req['input']
+            if auto_allowed(req['tool_name'], req['input']):
+                self.app.ui(type='step', tab=self.tab, text=req['input']['command'])
+                self.answer(rid, True)
+            else:
+                detail = req['input'].get('command') or json.dumps(req['input'], indent=1, ensure_ascii=False)
+                self.app.ui(type='ask', tab=self.tab, id=rid, tool=req['tool_name'], text=detail)
+                self.app.present()
+        elif kind == 'control_response':
+            limits = (m['response'].get('response') or {}).get('rate_limits')
+            if limits:
+                self.app.save_usage(limits)
+        elif kind == 'result':
+            self.app.busy.discard(self.tab)
+            self.app.ui(type='idle', tab=self.tab)
+            if m.get('is_error'):
+                self.app.ui(type='error', tab=self.tab, text=str(m.get('result')))
+            self.control(subtype='get_usage')
+        return False
+
+
+class Voice:
+    """Ears: a hidden Claude Code in tmux, used only for its /voice dictation.
+
+    All tools are disabled there, and the transcript is read off the screen and
+    then cancelled, so nothing is ever submitted to that session.
+    """
+
+    def __init__(self, app):
+        self.app, self.on = app, False
+        threading.Thread(target=self.loop, daemon=True).start()
+        threading.Thread(target=self.meter, daemon=True).start()
+
+    def tmux(self, *args):
+        return subprocess.run(['tmux', '-L', 'claude-asistan', '-f', '/dev/null', *args], capture_output=True, text=True).stdout
+
+    def screen(self):
+        return self.tmux('capture-pane', '-p', '-J', '-t', 'v')
+
+    def start(self):
+        if self.tmux('list-sessions'):
+            return
+        self.tmux('new-session', '-d', '-s', 'v', '-x', '200', '-y', '50', '-c', WORK,
+                  CLAUDE, '--settings', f'{CONF}/voice.json', '--permission-mode', 'default', '--tools', '', '--strict-mcp-config')
+
+    def stop(self):
+        self.tmux('kill-server')
+
+    @staticmethod
+    def transcript(screen):
+        lines = screen.splitlines()
+        starts = [i for i, line in enumerate(lines) if line.startswith('❯')]
+        if not starts:
+            return ''
+        out = []
+        for line in lines[starts[-1]:]:
+            if line.startswith('─'):
+                break
+            out.append(line.lstrip('❯').strip())
+        # drop the level-meter cursor (block characters) shown while recording
+        out = [''.join(c for c in x if not ('\u2500' <= c <= '\u25ff' or '\u2800' <= c <= '\u28ff' or '\U0001fb00' <= c <= '\U0001fbff')).strip() for x in out]
+        text = ' '.join(x for x in out if x)
+        return '' if text.startswith('Try "') else text
+
+    def status(self, text):
+        GLib.idle_add(lambda: self.app.ui(type='voice', text=text) and False)
+
+    def loop(self):
+        last, since, asked, started, told = '', 0.0, False, 0.0, ''
+        while True:
+            time.sleep(0.25)
+            if not self.on:
+                if last or started:
+                    self.tmux('send-keys', '-t', 'v', 'Escape')
+                    last, started = '', 0.0
+                told = ''
+                continue
+            self.start()
+            screen = self.screen()
+            state = ''
+            if 'Trust this folder' in screen:
+                state = 'Approve the folder once in the terminal that opened.'
+                if not asked:
+                    asked = True
+                    subprocess.Popen(['ptyxis', '--new-window', '--', 'tmux', '-L', 'claude-asistan', 'attach'])
+            elif '❯' not in screen:
+                state = 'Starting voice…'
+            elif 'REC' not in screen and 'listening' not in screen:
+                if time.time() - started > 3:
+                    if started:
+                        state = 'Voice did not start: ' + ' '.join(screen.split())[-160:]
+                        self.tmux('send-keys', '-t', 'v', 'Escape')
+                        time.sleep(0.3)
+                    self.tmux('send-keys', '-t', 'v', 'Space')
+                    started = time.time()
+            else:
+                text = self.transcript(screen)
+                if text != last:
+                    last, since = text, time.time()
+                    GLib.idle_add(lambda t=text: self.app.ui(type='partial', text=t) and False)
+                elif text and time.time() - since > 1.8:
+                    self.tmux('send-keys', '-t', 'v', 'Escape')
+                    GLib.idle_add(lambda t=text: self.app.said(t) and False)
+                    last, started = '', 0.0
+                    time.sleep(0.4)
+            if state != told:
+                told = state
+                self.status(state)
+
+    def meter(self):
+        """Loudness for the mic button colour; audio is measured and discarded."""
+        rec = None
+        while True:
+            if not self.on:
+                if rec:
+                    rec.kill()
+                    rec.wait()
+                    rec = None
+                time.sleep(0.2)
+                continue
+            if rec is None:
+                rec = subprocess.Popen(['pw-record', '--raw', '--rate', '16000', '--channels', '1', '--format', 's16', '-'],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            chunk = rec.stdout.read(2400)
+            if len(chunk) < 2:
+                rec.kill()
+                rec.wait()
+                rec = None
+                time.sleep(1)
+                continue
+            a = array.array('h', chunk[:len(chunk) // 2 * 2])
+            level = min(1.0, math.sqrt(sum(x * x for x in a) / len(a)) / 5000)
+            GLib.idle_add(lambda v=level: self.app.ui(type='level', v=round(v, 3)) and False)
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.win = self.web = self.voice = None
+        self.chats, self.model, self.tab, self.ready = {}, 'sonnet', 0, False
+        self.pinned, self.busy, self.blurred = False, set(), 0.0
+        self.resizing = False
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        for d in (WORK, CACHE):
+            os.makedirs(d, exist_ok=True)
+        css = Gtk.CssProvider()
+        css.load_from_string('window.asistan { background: transparent; box-shadow: none; }')
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.win = Gtk.Window(application=self, decorated=False, title='Claude Assistant')
+        self.win.add_css_class('asistan')
+        self.win.set_default_size(*self.load_size())
+        manager = WebKit.UserContentManager()
+        manager.register_script_message_handler('app', None)
+        manager.connect('script-message-received::app', self.on_message)
+        self.web = WebKit.WebView(user_content_manager=manager)
+        transparent = Gdk.RGBA()
+        transparent.parse('rgba(0,0,0,0)')
+        self.web.set_background_color(transparent)
+        self.web.load_uri(GLib.filename_to_uri(f'{HERE}/ui.html'))
+        self.web.set_size_request(340, 360)
+        overlay = Gtk.Overlay(child=self.web)
+        overlay.add_overlay(self.grip())
+        self.win.set_child(overlay)
+        for side in ('width', 'height'):
+            self.win.connect(f'notify::default-{side}', self.save_size)
+        self.win.connect('close-request', lambda *_: self.hide() or True)
+        self.win.connect('notify::is-active', self.on_active)
+        self.voice = Voice(self)
+        self.hold()
+        GLib.timeout_add_seconds(300, self.refresh_usage)
+
+    def load_size(self):
+        try:
+            with open(f'{CONF}/size') as f:
+                width, height = map(int, f.read().split())
+            return width, height
+        except (OSError, ValueError):
+            return 400, 440
+
+    def save_size(self, *_):
+        width, height = self.win.get_default_size()
+        with open(f'{CONF}/size', 'w') as f:
+            f.write(f'{width} {height}')
+
+    def grip(self):
+        """Bottom-left drag handle; the popup hangs from the top-right corner."""
+        grip = Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.END)
+        grip.set_size_request(16, 16)
+        grip.set_cursor_from_name('sw-resize')
+        grip.set_tooltip_text('Drag to resize')
+        click = Gtk.GestureClick(button=1)
+
+        def pressed(gesture, _n, x, y):
+            ok, point = grip.compute_point(self.win, Graphene.Point().init(x, y))
+            if not ok:
+                return
+            dx, dy = self.win.get_surface_transform()
+            # the compositor takes focus away while it resizes; that is not an outside click
+            self.resizing = True
+            self.win.get_surface().begin_resize(
+                Gdk.SurfaceEdge.SOUTH_WEST, gesture.get_current_event_device(), gesture.get_current_button(),
+                point.x + dx, point.y + dy, gesture.get_current_event_time())
+            gesture.reset()
+
+        click.connect('pressed', pressed)
+        grip.add_controller(click)
+        return grip
+
+    def do_command_line(self, line):
+        args = line.get_arguments()[1:]
+        if '--quit' in args:
+            self.voice.on = False
+            self.voice.stop()
+            self.quit()
+        elif '--background' in args:
+            GLib.timeout_add_seconds(3, lambda: self.refresh_usage() and False)
+        elif '--pin' in args:
+            self.pin(not self.pinned)
+        elif self.pinned:
+            pass
+        elif self.win.get_visible():
+            self.hide()
+        elif time.time() - self.blurred > 0.6:
+            self.present()
+        return 0
+
+    def present(self):
+        if not self.win.get_visible():
+            self.resizing = False
+            self.win.present()
+            self.set_mic(True)
+
+    def hide(self):
+        self.set_mic(False)
+        self.win.set_visible(False)
+
+    def pin(self, on):
+        self.pinned = on
+        # the shell extension reads the title to keep a pinned window everywhere
+        self.win.set_title('Claude Assistant (pinned)' if on else 'Claude Assistant')
+        self.present() if on else self.hide()
+
+    def on_active(self, *_):
+        if self.win.is_active():
+            self.resizing = False
+        else:
+            GLib.timeout_add(250, self.blur)
+
+    def blur(self):
+        """An unpinned popup closes on an outside click, unless Claude is mid-task."""
+        working = any(c.pending for c in self.chats.values()) or self.busy
+        if self.win.get_visible() and not self.win.is_active() and not self.pinned and not working and not self.resizing:
+            self.blurred = time.time()
+            self.hide()
+        return False
+
+    def set_mic(self, on):
+        self.voice.on = on
+        self.ui(type='mic', on=on)
+
+    def ui(self, **event):
+        if self.ready:
+            self.web.evaluate_javascript(f'ui({json.dumps(event)})', -1, None, None, None, None, None)
+
+    def chat(self, tab):
+        c = self.chats.get(tab)
+        if c is None or c.p.poll() is not None:
+            c = self.chats[tab] = Chat(self, tab, self.model)
+        return c
+
+    def said(self, text):
+        """Speech goes to the tab on screen, even while Claude is still working."""
+        self.ui(type='me', tab=self.tab, text=text)
+        self.busy.add(self.tab)
+        self.chat(self.tab).send(text)
+
+    def on_message(self, _manager, value):
+        m = json.loads(value.to_string())
+        kind = m['type']
+        if kind == 'ready':
+            self.ready = True
+            self.ui(type='mic', on=self.voice.on)
+            try:
+                with open(f'{CONF}/ui.json') as f:
+                    self.ui(**json.load(f), type='settings')
+            except (OSError, ValueError):
+                pass
+        elif kind == 'settings':
+            with open(f'{CONF}/ui.json', 'w') as f:
+                json.dump({'palette': m['palette'], 'size': m['size']}, f)
+            with open(f'{CACHE}/accent', 'w') as f:
+                f.write(m['accent'])
+        elif kind == 'send':
+            self.tab = m['tab']
+            self.said(m['text'])
+        elif kind == 'tab':
+            self.tab = m['tab']
+        elif kind == 'mic':
+            self.set_mic(m['on'])
+        elif kind == 'hide' and not self.pinned:
+            self.hide()
+        elif kind == 'answer' and m['tab'] in self.chats:
+            self.chats[m['tab']].answer(m['id'], m['allow'])
+        elif kind == 'model':
+            self.model = m['model']
+            for c in self.chats.values():
+                if c.p.poll() is None:
+                    c.control(subtype='set_model', model=self.model)
+
+    def refresh_usage(self):
+        live = [c for c in self.chats.values() if c.p.poll() is None]
+        if live:
+            live[0].control(subtype='get_usage')
+        else:
+            threading.Thread(target=self.query_usage, daemon=True).start()
+        return True
+
+    def query_usage(self):
+        """Ask Claude Code for the plan usage without sending any prompt."""
+        req = {'type': 'control_request', 'request_id': 'u', 'request': {'subtype': 'get_usage'}}
+        p = subprocess.Popen([CLAUDE, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+                              '--no-session-persistence', '--strict-mcp-config'],
+                             cwd=WORK, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        timer = threading.Timer(60, p.kill)
+        timer.start()
+        try:
+            p.stdin.write(json.dumps(req) + '\n')
+            p.stdin.flush()
+            for line in p.stdout:
+                m = json.loads(line)
+                if m.get('type') == 'control_response':
+                    limits = (m['response'].get('response') or {}).get('rate_limits')
+                    if limits:
+                        self.save_usage(limits)
+                    break
+            p.stdin.close()
+            p.wait()
+        finally:
+            timer.cancel()
+
+    def save_usage(self, limits):
+        used = (limits.get('five_hour') or {}).get('utilization')
+        if used is not None:
+            with open(f'{CACHE}/usage', 'w') as f:
+                f.write(str(used))
+
+
+if __name__ == '__main__':
+    sys.exit(App().run(sys.argv))
