@@ -69,6 +69,7 @@ The first time, approve the folder trust question in the terminal that opens. Up
 | Action | How |
 |---|---|
 | Open / hide | Click the ring, or set a global shortcut in the settings |
+| Open for typing, mic off | Set a global shortcut in the settings |
 | New / delete conversation | `+` / `×`, or Alt+C / Alt+X |
 | Previous / next conversation | Alt+← / Alt+→, a horizontal swipe, or the mouse wheel over the top bar |
 | Send | Enter, anywhere in the popup |

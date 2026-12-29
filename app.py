@@ -24,7 +24,8 @@ TERMINALS = (('ptyxis', '--new-window', '--'), ('kgx', '--'), ('gnome-terminal',
 SHELL_CHARS = set(';&|<>`$()\n\\')
 MEDIA_KEYS = 'org.gnome.settings-daemon.plugins.media-keys'
 # action -> (argument the shortcut runs, name shown in GNOME Settings)
-KEYS = {'toggle': ('--toggle', 'Claude Assistant: open or hide')}
+KEYS = {'toggle': ('--toggle', 'Claude Assistant: open or hide'),
+        'text': ('--text', 'Claude Assistant: open for typing')}
 
 
 def shortcut(action):
@@ -557,20 +558,31 @@ class App(Gtk.Application):
             self.quit()
         elif '--background' in args:
             GLib.timeout_add_seconds(3, lambda: self.refresh_usage() and False)
+        elif '--text' in args:
+            self.type_only()
         elif self.win.get_visible():
             self.hide()
         elif '--toggle' in args or time.time() - self.blurred > 0.6:
             self.present()
         return 0
 
-    def present(self):
+    def type_only(self):
+        """Opens with the mic off; if open and listening, only stops listening; else hides."""
+        if self.win.get_visible() and not self.voice.on:
+            self.hide()
+            return
+        self.present(mic=False)
+        self.set_mic(False)
+        self.ui(type='type')
+
+    def present(self, mic=True):
         if not self.win.get_visible():
             self.resizing = False
             self.win.present()
             self.web.grab_focus()
             # the mic would hear the video or music, so it starts off then
             self.playing = media_playing()
-            self.set_mic(not self.playing)
+            self.set_mic(mic and not self.playing)
 
     def hide(self):
         self.set_mic(False)
@@ -717,7 +729,7 @@ class App(Gtk.Application):
             self.browse()
         elif kind == 'key' and m['action'] in KEYS:
             binding = m['binding']
-            if not binding or Gtk.accelerator_parse(binding)[0]:
+            if not binding or Gtk.accelerator_parse(binding.replace('<Mod5>', ''))[0]:
                 set_key(m['action'], binding)
             self.ui(type='keys', **get_keys())
         elif kind == 'stop' and m['tab'] in self.chats:

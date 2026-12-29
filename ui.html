@@ -89,7 +89,7 @@ h3{font-size:.82em;font-weight:600;color:#9c9498}
 <div id="pop">
  <div id="top"><button id="model" title="Model and effort"></button><div id="tabs"></div><button id="add" title="New conversation">+</button><button id="close" title="Delete this conversation">×</button></div>
  <div id="log"></div>
- <div id="settings" hidden><h3>Usage</h3><div id="usage"></div><h3>Model</h3><div class="opts" id="models"></div><h3>Effort</h3><div class="opts" id="efforts"></div><h3>Send</h3><div class="opts" id="sends"></div><h3>Color</h3><div class="opts" id="palettes"></div><div class="row"><div class="grow"><h3>Font</h3><select class="field" id="font"><option value="">Default</option></select></div><div><h3>Text size</h3><input class="field" id="size" type="number" min="8" max="32" step="1"></div></div><h3>Sound level <span id="level"></span></h3><input id="volume" type="range" min="0" max="100" step="5"><h3>Answer sound</h3><div class="row"><input class="field grow" id="sound" placeholder="Default, or a path to a .wav file" spellcheck="false"><button type="button" class="field" id="browse">Browse…</button></div><h3>Shortcuts</h3><div class="key" data-k="toggle"><span>Open / hide</span></div><h3>While the window is active</h3><div class="key" data-k="prev"><span>Previous conversation</span></div><div class="key" data-k="next"><span>Next conversation</span></div><div class="key" data-k="mic"><span>Microphone on / off</span></div><div class="key" data-k="add"><span>New conversation</span></div><div class="key" data-k="del"><span>Delete conversation</span></div></div>
+ <div id="settings" hidden><h3>Usage</h3><div id="usage"></div><h3>Model</h3><div class="opts" id="models"></div><h3>Effort</h3><div class="opts" id="efforts"></div><h3>Send</h3><div class="opts" id="sends"></div><h3>Color</h3><div class="opts" id="palettes"></div><div class="row"><div class="grow"><h3>Font</h3><select class="field" id="font"><option value="">Default</option></select></div><div><h3>Text size</h3><input class="field" id="size" type="number" min="8" max="32" step="1"></div></div><h3>Sound level <span id="level"></span></h3><input id="volume" type="range" min="0" max="100" step="5"><h3>Answer sound</h3><div class="row"><input class="field grow" id="sound" placeholder="Default, or a path to a .wav file" spellcheck="false"><button type="button" class="field" id="browse">Browse…</button></div><h3>Shortcuts</h3><div class="key" data-k="toggle"><span>Open / hide</span></div><div class="key" data-k="text"><span>Open for typing</span></div><h3>While the window is active</h3><div class="key" data-k="prev"><span>Previous conversation</span></div><div class="key" data-k="next"><span>Next conversation</span></div><div class="key" data-k="mic"><span>Microphone on / off</span></div><div class="key" data-k="add"><span>New conversation</span></div><div class="key" data-k="del"><span>Delete conversation</span></div></div>
  <div id="status"></div>
  <div id="shots"></div>
  <form><button type="button" class="round" id="gear" title="Settings">
@@ -103,7 +103,7 @@ const $=s=>document.querySelector(s), log=$('#log'), mic=$('#mic'), input=$('for
 const post=m=>window.webkit.messageHandlers.app.postMessage(JSON.stringify(m));
 function el(tag,cls,text){const d=document.createElement(tag);d.className=cls;if(text!==undefined)d.textContent=text;return d}
 function rich(cls,text){const d=el('div',cls);text.split(/\*\*(?=\S)([^\n]*?\S)\*\*/).forEach((s,i)=>d.append(i%2?el('b','',s):s));return d}
-const keys={toggle:''}; let grab=null;
+const keys={toggle:'',text:''}; let grab=null;
 const tabs=[]; let cur=0, live=null, nextId=0;
 // each conversation keeps its unsent text; speech stays where it started
 let shown=null, speaking=null, sending=null;
@@ -181,7 +181,7 @@ function drawUsage(){const rows=[['five_hour','5-hour limit'],['seven_day','Week
  $('#usage').replaceChildren(...rows.length?rows:[el('small','','Loading…')])}
 function settings(open){if(open){drawUsage();post({type:'usage'})}if(!open&&grab){grab=null;drawKeys()}$('#settings').hidden=!open;log.hidden=open;if(!open)log.scrollTop=1e9}
 $('#gear').onclick=()=>settings($('#settings').hidden);
-const keyName=a=>a?a.replace(/<Control>/,'Ctrl+').replace(/<Alt>/,'Alt+').replace(/<Shift>/,'Shift+').replace(/<Super>/,'Super+').replace(/[^+]+$/,k=>({Left:'←',Right:'→',Up:'↑',Down:'↓'})[k]||(k.length===1?k.toUpperCase():k)):'Not set';
+const keyName=a=>a?a.replace(/<Mod5>/,'AltGr+').replace(/<Control>/,'Ctrl+').replace(/<Alt>/,'Alt+').replace(/<Shift>/,'Shift+').replace(/<Super>/,'Super+').replace(/[^+]+$/,k=>({Left:'←',Right:'→',Up:'↑',Down:'↓'})[k]||(k.length===1?k.toUpperCase():k)):'Not set';
 function drawKeys(){for(const row of document.querySelectorAll('.key')){const k=row.dataset.k,cur=k in prefs.local?prefs.local[k]:keys[k],box=el('span',''),set=el('button',grab===k?'wait':'',grab===k?'Press keys…':keyName(cur));
  set.type='button';set.onclick=()=>{grab=grab===k?null:k;drawKeys()};box.append(set);
  if(cur&&grab!==k){const x=el('button','','×');x.type='button';x.title='Remove shortcut';x.onclick=()=>bind(k,'');box.append(x)}
@@ -198,8 +198,9 @@ function bindingOf(e){
  else if(/^F\d\d?$/.test(e.key))k=e.key;
  else if(e.code==='Space')k='space';
  else if(/^Arrow/.test(e.key))k=e.key.slice(5);
- if(!k||!(e.ctrlKey||e.altKey||e.metaKey||/^F\d/.test(k)))return null;
- return (e.ctrlKey?'<Control>':'')+(e.altKey?'<Alt>':'')+(e.shiftKey?'<Shift>':'')+(e.metaKey?'<Super>':'')+k}
+ const altGr=e.getModifierState('AltGraph');
+ if(!k||!(altGr||e.ctrlKey||e.altKey||e.metaKey||/^F\d/.test(k)))return null;
+ return (e.ctrlKey?'<Control>':'')+(e.altKey?'<Alt>':'')+(altGr?'<Mod5>':'')+(e.shiftKey?'<Shift>':'')+(e.metaKey?'<Super>':'')+k}
 function capture(e){
  e.preventDefault();e.stopPropagation();
  if(e.key==='Escape'){grab=null;drawKeys();return}
@@ -216,8 +217,9 @@ addEventListener('keydown',e=>{if(grab){capture(e);return}
 drawKeys();
 function ui(e){
  if(e.type==='fonts'){$('#font').append(...e.names.map(n=>new Option(n,n)));apply();return}
- if(e.type==='keys'){keys.toggle=e.toggle;drawKeys();return}
+ if(e.type==='keys'){keys.toggle=e.toggle;keys.text=e.text;drawKeys();return}
  if(e.type==='usage'){limits=e.limits;drawUsage();return}
+ if(e.type==='type'){settings(false);input.focus();return}
  if(e.type==='sound'){prefs.sound=e.path;apply();save();return}
  if(e.tab!==undefined){e.tab=at(e.tab);if(e.tab<0)return}
  if(e.type==='settings'){if(e.palette in PALETTES)prefs.palette=e.palette;const size=OLD_SIZES[e.size]||e.size;if(size>=8&&size<=32)prefs.size=size;if(typeof e.font==='string')prefs.font=e.font;if(typeof e.sound==='string')prefs.sound=e.sound;if(e.volume>=0&&e.volume<=100)prefs.volume=e.volume;if(Object.hasOwn(SENDS,e.send))prefs.send=e.send;Object.assign(prefs.local,e.local);apply();drawKeys();return}
