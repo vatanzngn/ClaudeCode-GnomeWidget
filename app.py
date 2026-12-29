@@ -109,6 +109,9 @@ def image_url(data):
     return f'data:image/{kind};base64,{base64.b64encode(out).decode()}'
 
 
+DEFAULT_PICK = ('sonnet', 'high')  # model and effort of a new conversation
+
+
 class Chat:
     """One tab: one long-lived `claude -p` process speaking stream-json."""
 
@@ -118,9 +121,10 @@ class Chat:
         self.closed = self.stopped = False
         with open(f'{CONF}/prompt.md') as f:
             prompt = f.read()
+        model, effort = app.picks.get(tab, DEFAULT_PICK)
         self.p = subprocess.Popen(
             [CLAUDE, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-             '--permission-mode', 'auto', '--permission-prompt-tool', 'stdio', '--model', app.model, '--effort', app.effort,
+             '--permission-mode', 'auto', '--permission-prompt-tool', 'stdio', '--model', model, '--effort', effort,
              '--append-system-prompt', prompt, '--strict-mcp-config', *(['--resume', session] if session else [])],
             cwd=WORK, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         threading.Thread(target=self.read, daemon=True).start()
@@ -260,6 +264,7 @@ class Voice:
     def __init__(self, app):
         self.done = 0.0  # when Alt asked to send
         self.app, self.on = app, False
+        self.hold = False  # "Enter only": record on through pauses
         threading.Thread(target=self.loop, daemon=True).start()
         threading.Thread(target=self.meter, daemon=True).start()
 
@@ -316,13 +321,14 @@ class Voice:
     def loop(self):
         last, since, asked, started, told = '', 0.0, False, 0.0, ''
         ready, checked, problem = False, 0.0, ''
+        was = False
         while True:
             time.sleep(0.25)
             if not self.on:
                 if last or started:
                     self.clear()
                     last, started = '', 0.0
-                told = ''
+                told, was = '', False
                 continue
             if not ready:
                 if time.time() - checked > 5:
@@ -335,7 +341,17 @@ class Voice:
                     continue
             self.start()
             screen = self.screen()
-            if self.done and 'REC' not in screen and 'listening' not in screen:
+            recording = 'REC' in screen or 'listening' in screen
+            if was and not recording:
+                # Claude stopped by itself (60 s without words, or 10 min): keep the words, record again
+                text = self.transcript(screen) if last else ''
+                if text:
+                    GLib.idle_add(lambda t=text: self.app.ui(type='heard', text=t) and False)
+                    self.clear()
+                    screen = self.screen()
+                last, started = '', 0.0
+            was = recording
+            if self.done and not recording:
                 self.submit()
             state = ''
             if 'Trust this folder' in screen:
@@ -363,11 +379,12 @@ class Voice:
                     last, since = text, time.time()
                     GLib.idle_add(lambda t=text: self.app.ui(type='partial', text=t) and False)
                 # after Alt, wait a moment for the last words to arrive
-                elif (time.time() - max(since, self.done) > 0.5 if self.done else text and time.time() - since > 2.0):
+                elif (time.time() - max(since, self.done) > 0.5 if self.done
+                      else text and not self.hold and time.time() - since > 2.0):
                     if text:
                         GLib.idle_add(lambda t=text: self.app.ui(type='heard', text=t) and False)
                         self.clear()
-                        last, started = '', 0.0
+                        last, started, was = '', 0.0, False
                     self.submit()
             if state != told:
                 told = state
@@ -408,7 +425,7 @@ class App(Gtk.Application):
         self.volume = 100  # answer chime, percent; 0 is silent
         self.chats, self.tab, self.ready = {}, 0, False
         self.sessions, self.hidden_at = {}, time.time()  # conversations put to sleep
-        self.model, self.effort = 'sonnet', 'high'
+        self.picks = {}  # tab: (model, effort)
         self.limits = {}  # plan usage, shown in the settings
         self.busy, self.blurred = set(), 0.0
         self.resizing = False
@@ -633,15 +650,15 @@ class App(Gtk.Application):
         if path:
             self.ui(type='sound', path=path)
 
-    def set_model(self, model, effort):
-        """Applies to running conversations too, from their next answer on."""
-        if (model, effort) == (self.model, self.effort):
+    def set_model(self, tab, model, effort):
+        """One conversation only; a running one changes from its next answer on."""
+        if (model, effort) == self.picks.get(tab, DEFAULT_PICK):
             return
-        self.model, self.effort = model, effort
-        for c in self.chats.values():
-            if c.p.poll() is None:
-                c.control(subtype='set_model', model=model)
-                c.control(subtype='apply_flag_settings', settings={'effortLevel': effort})
+        self.picks[tab] = model, effort
+        c = self.chats.get(tab)
+        if c and c.p.poll() is None:
+            c.control(subtype='set_model', model=model)
+            c.control(subtype='apply_flag_settings', settings={'effortLevel': effort})
 
     def said(self, text, images=()):
         """Speech goes to the tab on screen, even while Claude is still working."""
@@ -667,22 +684,24 @@ class App(Gtk.Application):
             try:
                 with open(f'{CONF}/ui.json') as f:
                     saved = json.load(f)
-                self.set_model(saved.get('model', self.model), saved.get('effort', self.effort))
                 self.sound = saved.get('sound', '')
+                self.voice.hold = saved.get('send') == 'enter'
                 self.volume = saved.get('volume', self.volume)
                 self.ui(**saved, type='settings')
             except (OSError, ValueError):
                 pass
         elif kind == 'settings':
             with open(f'{CONF}/ui.json', 'w') as f:
-                json.dump({k: m[k] for k in ('palette', 'size', 'font', 'model', 'effort', 'local', 'sound', 'volume')}, f)
+                json.dump({k: m[k] for k in ('palette', 'size', 'font', 'local', 'sound', 'volume', 'send')}, f)
             heard = (self.sound, self.volume)
             self.sound, self.volume = m['sound'], m['volume']
+            self.voice.hold = m['send'] == 'enter'
             if heard != (self.sound, self.volume):
                 self.chime()  # let the new setting be heard
-            self.set_model(m['model'], m['effort'])
             with open(f'{CACHE}/accent', 'w') as f:
                 f.write(m['accent'])
+        elif kind == 'model':
+            self.set_model(m['tab'], m['model'], m['effort'])
         elif kind == 'usage':
             self.show_usage()  # what is known now, then a fresh answer
             self.refresh_usage()
@@ -698,6 +717,7 @@ class App(Gtk.Application):
         elif kind == 'close':
             self.busy.discard(m['tab'])
             self.sessions.pop(m['tab'], None)
+            self.picks.pop(m['tab'], None)
             c = self.chats.pop(m['tab'], None)
             if c:
                 c.closed = True

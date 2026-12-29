@@ -89,7 +89,7 @@ h3{font-size:.82em;font-weight:600;color:#9c9498}
 <div id="pop">
  <div id="top"><button id="model" title="Model and effort"></button><div id="tabs"></div><button id="add" title="New conversation">+</button><button id="close" title="Delete this conversation">×</button></div>
  <div id="log"></div>
- <div id="settings" hidden><h3>Usage</h3><div id="usage"></div><h3>Model</h3><div class="opts" id="models"></div><h3>Effort</h3><div class="opts" id="efforts"></div><h3>Color</h3><div class="opts" id="palettes"></div><div class="row"><div class="grow"><h3>Font</h3><select class="field" id="font"><option value="">Default</option></select></div><div><h3>Text size</h3><input class="field" id="size" type="number" min="8" max="32" step="1"></div></div><h3>Sound level <span id="level"></span></h3><input id="volume" type="range" min="0" max="100" step="5"><h3>Answer sound</h3><div class="row"><input class="field grow" id="sound" placeholder="Default, or a path to a .wav file" spellcheck="false"><button type="button" class="field" id="browse">Browse…</button></div><h3>Shortcuts</h3><div class="key" data-k="toggle"><span>Open / hide</span></div><h3>While the window is active</h3><div class="key" data-k="prev"><span>Previous conversation</span></div><div class="key" data-k="next"><span>Next conversation</span></div><div class="key" data-k="mic"><span>Microphone on / off</span></div><div class="key" data-k="add"><span>New conversation</span></div><div class="key" data-k="del"><span>Delete conversation</span></div></div>
+ <div id="settings" hidden><h3>Usage</h3><div id="usage"></div><h3>Model</h3><div class="opts" id="models"></div><h3>Effort</h3><div class="opts" id="efforts"></div><h3>Send</h3><div class="opts" id="sends"></div><h3>Color</h3><div class="opts" id="palettes"></div><div class="row"><div class="grow"><h3>Font</h3><select class="field" id="font"><option value="">Default</option></select></div><div><h3>Text size</h3><input class="field" id="size" type="number" min="8" max="32" step="1"></div></div><h3>Sound level <span id="level"></span></h3><input id="volume" type="range" min="0" max="100" step="5"><h3>Answer sound</h3><div class="row"><input class="field grow" id="sound" placeholder="Default, or a path to a .wav file" spellcheck="false"><button type="button" class="field" id="browse">Browse…</button></div><h3>Shortcuts</h3><div class="key" data-k="toggle"><span>Open / hide</span></div><h3>While the window is active</h3><div class="key" data-k="prev"><span>Previous conversation</span></div><div class="key" data-k="next"><span>Next conversation</span></div><div class="key" data-k="mic"><span>Microphone on / off</span></div><div class="key" data-k="add"><span>New conversation</span></div><div class="key" data-k="del"><span>Delete conversation</span></div></div>
  <div id="status"></div>
  <div id="shots"></div>
  <form><button type="button" class="round" id="gear" title="Settings">
@@ -107,10 +107,14 @@ const tabs=[]; let cur=0, live=null, nextId=0;
 // each conversation keeps its unsent text; speech stays where it started
 let shown=null, speaking=null, sending=null;
 const at=id=>tabs.findIndex(t=>t.cid===id);
-function newTab(){const t=el('div','');t.nodes=[el('div','msg ai','Hi there! 👋')];t.busy=false;t.draft='';t.images=[];t.cid=nextId++;tabs.push(t)}
+function newTab(){const t=el('div','');t.nodes=[el('div','msg ai','Hi there! 👋')];t.busy=false;t.draft='';t.images=[];t.cid=nextId++;Object.assign(t,NEW);tabs.push(t)}
 function put(i,node){tabs[i].nodes.push(node);if(i===cur){log.insertBefore(node,live&&live.isConnected?live:null);log.scrollTop=1e9}}
+// model and effort belong to the conversation, not to the saved settings
+function drawModel(){const t=tabs[cur]||NEW;$('#model').textContent=MODELS[t.model]+' '+EFFORTS[t.effort];
+ for(const [box,key] of [['#models','model'],['#efforts','effort']])for(const b of $(box).children)b.classList.toggle('sel',b.dataset.v===t[key])}
+function pick(t,key,v){t[key]=v;drawModel();post({type:'model',tab:t.cid,model:t.model,effort:t.effort})}
 function show(){if(shown!==tabs[cur]){if(shown)shown.draft=input.value;shown=tabs[cur];input.value=shown.draft}
- drawShots();
+ drawShots();drawModel();
  log.replaceChildren(...tabs[cur].nodes);if(live&&speaking===shown)log.append(live);log.classList.toggle('busy',tabs[cur].busy);log.scrollTop=1e9;
  $('#tabs').replaceChildren(...tabs.map((_,i)=>{const b=el('button','ws'+(i===cur?' sel':''));b.title='Conversation '+(i+1);b.onclick=()=>go(i);return b}))}
 function picture(url){const i=el('img','');i.src=url;return i}
@@ -128,29 +132,32 @@ const PALETTES={Ember:['#e5484d','#e8622c','#f5a524','#f7c948'],Ocean:['#3b6fe0'
  Sky:['#1d8fd1','#38a9e8','#64c3f4','#9bdcfb'],Indigo:['#4348c8','#565fe0','#7681f0','#9da8fa'],Plum:['#8a2f8f','#a742a8','#c45fc0','#dd8bd8'],
  Sand:['#a0785a','#b99272','#d0ac8c','#e4c9ab']};
 const OLD_SIZES={Small:15,Medium:16,Large:18};
-const prefs={palette:'Ember',size:16,font:'',model:'sonnet',effort:'high',sound:'',volume:100,local:{prev:'<Alt>Left',next:'<Alt>Right',mic:'',add:'<Alt>c',del:'<Alt>x'}};
+const prefs={palette:'Ember',size:16,font:'',send:'auto',sound:'',volume:100,local:{prev:'<Alt>Left',next:'<Alt>Right',mic:'',add:'<Alt>c',del:'<Alt>x'}};
 const MODELS={haiku:'Haiku',sonnet:'Sonnet',opus:'Opus'},EFFORTS={low:'Low',medium:'Medium',high:'High',xhigh:'XHigh',max:'Max'};
+const NEW={model:'sonnet',effort:'high'};
+const SENDS={auto:'After a pause',enter:'Enter only'};
 const save=()=>post({type:'settings',...prefs,accent:PALETTES[prefs.palette][1]});
 const showVolume=v=>$('#level').textContent=Number(v)?v+'%':'Off';
 function apply(){PALETTES[prefs.palette].forEach((c,i)=>document.documentElement.style.setProperty('--c'+(i+1),c));
  document.body.style.fontSize=prefs.size+'px';
  document.body.style.fontFamily=prefs.font?JSON.stringify(prefs.font)+',system-ui,sans-serif':'';
  $('#size').value=prefs.size;$('#font').value=prefs.font;$('#sound').value=prefs.sound;$('#volume').value=prefs.volume;showVolume(prefs.volume);
- $('#model').textContent=MODELS[prefs.model]+' '+EFFORTS[prefs.effort];
- for(const [box,key] of [['#palettes','palette'],['#models','model'],['#efforts','effort']])for(const b of $(box).children)b.classList.toggle('sel',b.dataset.v===prefs[key])}
+ drawModel();
+ for(const [box,key] of [['#palettes','palette'],['#sends','send']])for(const b of $(box).children)b.classList.toggle('sel',b.dataset.v===prefs[key])}
 function option(box,key,name,dot,value=name){const b=el('button','');b.type='button';b.dataset.v=value;if(dot){const i=el('i','');i.style.background=dot;b.append(i)}if(key==='palette')b.title=name;else b.append(name);
- b.onclick=()=>{prefs[key]=value;apply();save()};$(box).append(b)}
+ b.onclick=key==='model'||key==='effort'?()=>pick(tabs[cur],key,value):()=>{prefs[key]=value;apply();save()};$(box).append(b)}
 for(const [name,c] of Object.entries(PALETTES))option('#palettes','palette',name,`linear-gradient(90deg,${c[0]},${c[2]})`);
 for(const [v,name] of Object.entries(MODELS))option('#models','model',name,null,v);
 for(const [v,name] of Object.entries(EFFORTS))option('#efforts','effort',name,null,v);
+for(const [v,name] of Object.entries(SENDS))option('#sends','send',name,null,v);
 apply();
 // "/m opus" and "/e low" typed in the text box
-function command(text){
+function command(text,t){
  const m=/^\/(m|e)(?:\s+(\S*))?$/i.exec(text);if(!m)return false;
  const [key,all]=m[1].toLowerCase()==='m'?['model',MODELS]:['effort',EFFORTS],typed=(m[2]||'').toLowerCase();
  // a first letter or prefix is enough; "m" means medium, "ma" max
  const v=typed&&Object.keys(all).find(k=>k.startsWith(typed));
- if(v){prefs[key]=v;apply();save()}
+ if(v)pick(t,key,v);
  else put(cur,el('div','msg err','/'+m[1]+' '+Object.keys(all).join(' | ')));
  return true}
 $('#size').onchange=e=>{const n=Math.round(Number(e.target.value));if(n>=8&&n<=32){prefs.size=n;save()}apply()};
@@ -212,20 +219,20 @@ function ui(e){
  if(e.type==='usage'){limits=e.limits;drawUsage();return}
  if(e.type==='sound'){prefs.sound=e.path;apply();save();return}
  if(e.tab!==undefined){e.tab=at(e.tab);if(e.tab<0)return}
- if(e.type==='settings'){if(e.palette in PALETTES)prefs.palette=e.palette;const size=OLD_SIZES[e.size]||e.size;if(size>=8&&size<=32)prefs.size=size;if(typeof e.font==='string')prefs.font=e.font;if(typeof e.sound==='string')prefs.sound=e.sound;if(e.volume>=0&&e.volume<=100)prefs.volume=e.volume;if(Object.hasOwn(MODELS,e.model))prefs.model=e.model;if(Object.hasOwn(EFFORTS,e.effort))prefs.effort=e.effort;Object.assign(prefs.local,e.local);apply();drawKeys();return}
+ if(e.type==='settings'){if(e.palette in PALETTES)prefs.palette=e.palette;const size=OLD_SIZES[e.size]||e.size;if(size>=8&&size<=32)prefs.size=size;if(typeof e.font==='string')prefs.font=e.font;if(typeof e.sound==='string')prefs.sound=e.sound;if(e.volume>=0&&e.volume<=100)prefs.volume=e.volume;if(Object.hasOwn(SENDS,e.send))prefs.send=e.send;Object.assign(prefs.local,e.local);apply();drawKeys();return}
  if(e.type==='me'||e.type==='ask')settings(false);
  if(e.type==='me'){partial('');const bubble=el('div','msg me');bubble.append(...e.images.map(picture),e.text);put(e.tab,bubble);busy(e.tab,true)}
  else if(e.type==='image'){settings(false);tabs[e.tab].images.push(e.url);if(e.tab===cur){drawShots();input.focus();log.scrollTop=1e9}}
  else if(e.type==='partial'){speaking=e.text?speaking||shown:null;partial(e.text)}
  else if(e.type==='heard'){partial('');hear(speaking||shown,e.text);speaking=null}
- else if(e.type==='submit'){send(sending||shown);sending=null}
+ else if(e.type==='submit'){if(sending||prefs.send!=='enter')send(sending||shown);sending=null}
  else if(e.type==='ai')put(e.tab,el('div','msg ai',e.text));
  else if(e.type==='error')put(e.tab,el('div','msg err',e.text));
  else if(e.type==='step')put(e.tab,el('div','step','⚙ '+e.text));
  else if(e.type==='idle')busy(e.tab,false);
  else if(e.type==='voice')$('#status').textContent=e.text;
  else if(e.type==='level')target=e.v;
- else if(e.type==='mic'){mic.classList.toggle('on',e.on);if(!e.on){target=0;if(speaking&&live)hear(speaking,live.textContent);speaking=null;partial('');$('#status').textContent=''}}
+ else if(e.type==='mic'){mic.classList.toggle('on',e.on);if(!e.on){sending=null;target=0;if(speaking&&live)hear(speaking,live.textContent);speaking=null;partial('');$('#status').textContent=''}}
  else if(e.type==='ask'){const id=tabs[e.tab].cid;const c=el('div','card'),row=el('div','');c.append(el('b','','Allow this '+e.tool+' action?'),el('pre','',e.text),row);
   for(const [label,allow] of [['Deny',false],['Allow',true]]){const b=el('button',allow?'ok':'',label);b.onclick=()=>{post({type:'answer',tab:id,id:e.id,allow});row.replaceChildren(el('span','step',allow?'✓ Allowed':'✕ Denied'))};row.append(b)}
   put(e.tab,c)}
@@ -234,17 +241,21 @@ mic.onclick=()=>post({type:'mic',on:!mic.classList.contains('on')});
 $('#add').onclick=()=>{if(tabs.length<8){newTab();go(tabs.length-1)}};
 $('#close').onclick=()=>{const [gone]=tabs.splice(cur,1);post({type:'close',tab:gone.cid});partial('');const last=!tabs.length;if(last){newTab();post({type:'hide'})}go(Math.min(cur,tabs.length-1))};
 $('#model').onclick=()=>settings($('#settings').hidden);
-function send(t){const here=t===shown,text=(here?input.value:t.draft).trim();if(!tabs.includes(t)||!(text||t.images.length))return;if(here)input.value='';else t.draft='';if(command(text))return;const images=t.images;t.images=[];drawShots();post({type:'send',tab:t.cid,text,images})}
-$('form').onsubmit=e=>{e.preventDefault();send(shown)};
+function send(t){const here=t===shown,text=(here?input.value:t.draft).trim();if(!tabs.includes(t)||!(text||t.images.length))return;if(here)input.value='';else t.draft='';if(command(text,t))return;const images=t.images;t.images=[];drawShots();post({type:'send',tab:t.cid,text,images})}
+// Enter only: words still being heard are waited for, then sent
+$('form').onsubmit=e=>{e.preventDefault();if(prefs.send==='enter'&&live&&speaking===shown){sending=shown;post({type:'done'})}else send(shown)};
 addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('#settings').hidden){settings(false);return}
- // while Claude is working Esc stops it, otherwise it closes the popup
- const t=tabs[cur];if(!t.busy){post({type:'hide'});return}
- if(e.repeat)return;post({type:'stop',tab:t.cid});
+ // Esc only stops a running answer, it never closes the popup
+ const t=tabs[cur];if(!t.busy||e.repeat)return;post({type:'stop',tab:t.cid});
  for(const n of t.nodes)if(n.classList.contains('card')&&n.lastChild.querySelector('button'))n.lastChild.replaceChildren(el('span','step','✕ Stopped'))});
+// Enter sends from anywhere in the popup, not only from the text box
+addEventListener('keydown',e=>{if(e.key!=='Enter'||grab||!$('#settings').hidden||document.activeElement===input||document.activeElement.closest('.card'))return;
+ e.preventDefault();if(!e.repeat)$('form').requestSubmit()});
 // Alt pressed and released on its own sends what was typed or said
 let alt=false;
 addEventListener('keydown',e=>{alt=e.key==='Alt'&&!e.repeat&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&!grab},true);
 addEventListener('keyup',e=>{if(e.key!=='Alt'||!alt)return;alt=false;e.preventDefault();
+ if(prefs.send==='enter')return;
  if(mic.classList.contains('on')){sending=shown;post({type:'done'})}else $('form').requestSubmit()},true);
 addEventListener('blur',()=>alt=false);
 // typing or pasting anywhere in the popup goes to the text box
@@ -252,8 +263,13 @@ addEventListener('keydown',e=>{if(grab||!$('#settings').hidden||document.activeE
  const paste=e.ctrlKey&&e.key.toLowerCase()==='v';
  if(paste||(!e.ctrlKey&&!e.altKey&&!e.metaKey&&(e.key.length===1||e.key==='Dead')))input.focus()});
 let swipe=0,locked=false,idle;
+let notch=0;
 pop.addEventListener('wheel',e=>{
- if(Math.abs(e.deltaX)<=Math.abs(e.deltaY))return;
+ if(Math.abs(e.deltaX)<=Math.abs(e.deltaY)){
+  // a mouse wheel over the top bar switches conversations: down = previous
+  if(!$('#top').contains(e.target))return;
+  e.preventDefault();notch+=e.deltaY;if(Math.abs(notch)<30)return;
+  const next=cur-Math.sign(notch);notch=0;if(next>=0&&next<tabs.length)go(next);return}
  e.preventDefault();clearTimeout(idle);idle=setTimeout(()=>{swipe=0;locked=false},180);
  if(locked)return;swipe+=e.deltaX;if(Math.abs(swipe)<60)return;
  const next=cur+Math.sign(swipe);locked=true;swipe=0;if(next<0||next>=tabs.length)return;
