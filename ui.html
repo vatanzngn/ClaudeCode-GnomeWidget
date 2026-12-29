@@ -102,12 +102,13 @@ h3{font-size:.82em;font-weight:600;color:#9c9498}
 const $=s=>document.querySelector(s), log=$('#log'), mic=$('#mic'), input=$('form input'), pop=$('#pop');
 const post=m=>window.webkit.messageHandlers.app.postMessage(JSON.stringify(m));
 function el(tag,cls,text){const d=document.createElement(tag);d.className=cls;if(text!==undefined)d.textContent=text;return d}
+function rich(cls,text){const d=el('div',cls);text.split(/\*\*(?=\S)([^\n]*?\S)\*\*/).forEach((s,i)=>d.append(i%2?el('b','',s):s));return d}
 const keys={toggle:''}; let grab=null;
 const tabs=[]; let cur=0, live=null, nextId=0;
 // each conversation keeps its unsent text; speech stays where it started
 let shown=null, speaking=null, sending=null;
 const at=id=>tabs.findIndex(t=>t.cid===id);
-function newTab(){const t=el('div','');t.nodes=[el('div','msg ai','Hi there! 👋')];t.busy=false;t.draft='';t.images=[];t.cid=nextId++;Object.assign(t,NEW);tabs.push(t)}
+function newTab(){const t=el('div','');t.nodes=[el('div','msg ai','Hi there! 👋')];t.busy=false;t.draft='';t.images=[];t.heard=[];t.cid=nextId++;Object.assign(t,NEW);tabs.push(t)}
 function put(i,node){tabs[i].nodes.push(node);if(i===cur){log.insertBefore(node,live&&live.isConnected?live:null);log.scrollTop=1e9}}
 // model and effort belong to the conversation, not to the saved settings
 function drawModel(){const t=tabs[cur]||NEW;$('#model').textContent=MODELS[t.model]+' '+EFFORTS[t.effort];
@@ -122,7 +123,7 @@ function drawShots(){const list=tabs[cur].images;$('#shots').replaceChildren(...
 function go(i){settings(false);cur=i;post({type:'tab',tab:tabs[i].cid});show()}
 function busy(i,v){tabs[i].busy=v;if(i===cur)log.classList.toggle('busy',v)}
 function partial(text){if(!text){live&&live.remove();live=null;return}if(!live)live=el('div','msg me live');live.textContent=text;if(speaking===shown){log.append(live);log.scrollTop=1e9}}
-function hear(t,text){const add=v=>(v.trim()+' '+text).trim();if(t===shown){input.value=add(input.value);input.focus();input.scrollLeft=1e9}else t.draft=add(t.draft)}
+function hear(t,text){t.heard.push(text);const add=v=>(v.trim()+' '+text).trim();if(t===shown){input.value=add(input.value);input.focus();input.scrollLeft=1e9}else t.draft=add(t.draft)}
 let level=0,target=0;
 (function smooth(){level+=(target-level)*(target>level?.18:.05);mic.style.setProperty('--v',level.toFixed(3));requestAnimationFrame(smooth)})();
 const PALETTES={Ember:['#e5484d','#e8622c','#f5a524','#f7c948'],Ocean:['#3b6fe0','#2f8fdc','#27b5c9','#5ed3c3'],
@@ -226,7 +227,7 @@ function ui(e){
  else if(e.type==='partial'){speaking=e.text?speaking||shown:null;partial(e.text)}
  else if(e.type==='heard'){partial('');hear(speaking||shown,e.text);speaking=null}
  else if(e.type==='submit'){if(sending||prefs.send!=='enter')send(sending||shown);sending=null}
- else if(e.type==='ai')put(e.tab,el('div','msg ai',e.text));
+ else if(e.type==='ai')put(e.tab,rich('msg ai',e.text));
  else if(e.type==='error')put(e.tab,el('div','msg err',e.text));
  else if(e.type==='step')put(e.tab,el('div','step','⚙ '+e.text));
  else if(e.type==='idle')busy(e.tab,false);
@@ -241,7 +242,9 @@ mic.onclick=()=>post({type:'mic',on:!mic.classList.contains('on')});
 $('#add').onclick=()=>{if(tabs.length<8){newTab();go(tabs.length-1)}};
 $('#close').onclick=()=>{const [gone]=tabs.splice(cur,1);post({type:'close',tab:gone.cid});partial('');const last=!tabs.length;if(last){newTab();post({type:'hide'})}go(Math.min(cur,tabs.length-1))};
 $('#model').onclick=()=>settings($('#settings').hidden);
-function send(t){const here=t===shown,text=(here?input.value:t.draft).trim();if(!tabs.includes(t)||!(text||t.images.length))return;if(here)input.value='';else t.draft='';if(command(text,t))return;const images=t.images;t.images=[];drawShots();post({type:'send',tab:t.cid,text,images})}
+function send(t){const here=t===shown,text=(here?input.value:t.draft).trim();if(!tabs.includes(t)||!(text||t.images.length))return;if(here)input.value='';else t.draft='';const dictated=t.heard.join(' ').replace(/\s+/g,' ').trim();t.heard=[];if(command(text,t))return;
+ const source=!dictated?'typed':dictated===text.replace(/\s+/g,' ')?'voice':'mixed';const images=t.images;t.images=[];drawShots();post({type:'send',tab:t.cid,text,images,source,dictated})}
+input.addEventListener('input',()=>{if(!input.value&&shown)shown.heard=[]});
 // Enter only: words still being heard are waited for, then sent
 $('form').onsubmit=e=>{e.preventDefault();if(prefs.send==='enter'&&live&&speaking===shown){sending=shown;post({type:'done'})}else send(shown)};
 addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('#settings').hidden){settings(false);return}

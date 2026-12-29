@@ -16,7 +16,7 @@ WORK = f'{HOME}/.local/share/claude-assistant'
 CONF = f'{HOME}/.config/claude-assistant'
 CACHE = f'{HOME}/.cache/claude-assistant'
 CLAUDE = shutil.which('claude') or f'{HOME}/.local/bin/claude'
-PROMPT = """You are the assistant of this computer, shown in a small popup under the GNOME top bar. The user usually speaks by voice dictation, so expect transcription errors; ask when a request is ambiguous. Reply in the user's language, short, in plain text without markdown.
+PROMPT = """You are the assistant of this computer, shown in a small popup under the GNOME top bar. The user usually speaks by voice dictation, so expect transcription errors; ask when a request is ambiguous. Reply in the user's language, short, in plain text without markdown, except **bold** for the important parts.
 Diagnose with read-only commands first. Explain any change or install before making it. If ~/.claude/osconfig.md exists, read it first, follow it, and log the change there. Run each root command as a single plain `pkexec ...` call, after saying what it does."""
 # the first one installed shows the folder trust question
 TERMINALS = (('ptyxis', '--new-window', '--'), ('kgx', '--'), ('gnome-terminal', '--'), ('xdg-terminal-exec',),
@@ -107,6 +107,14 @@ def image_url(data):
     if len(out) > 3_500_000:
         kind, out = 'jpeg', pix.save_to_bufferv('jpeg', ['quality'], ['90'])[1]
     return f'data:image/{kind};base64,{base64.b64encode(out).decode()}'
+
+
+def tagged(text, source, dictated):
+    """With ~/.claude/English.md present, say how the message was entered (for language feedback)."""
+    if not (text and source) or text.startswith('/') or not os.path.exists(f'{HOME}/.claude/English.md'):
+        return text
+    heard = f'; dictated: {json.dumps(dictated, ensure_ascii=False)}' if source == 'mixed' else ''
+    return f'[input: {source}{heard}]\n{text}'
 
 
 DEFAULT_PICK = ('sonnet', 'high')  # model and effort of a new conversation
@@ -660,12 +668,12 @@ class App(Gtk.Application):
             c.control(subtype='set_model', model=model)
             c.control(subtype='apply_flag_settings', settings={'effortLevel': effort})
 
-    def said(self, text, images=()):
+    def said(self, text, images=(), source=None, dictated=''):
         """Speech goes to the tab on screen, even while Claude is still working."""
         self.ui(type='me', tab=self.tab, text=text, images=list(images))
         self.busy.add(self.tab)
         try:
-            self.chat(self.tab).send(text, images)
+            self.chat(self.tab).send(tagged(text, source, dictated), images)
         except OSError:
             self.busy.discard(self.tab)
             self.ui(type='idle', tab=self.tab)
@@ -724,7 +732,7 @@ class App(Gtk.Application):
                 c.p.terminate()
         elif kind == 'send':
             self.tab = m['tab']
-            self.said(m['text'], m.get('images', []))
+            self.said(m['text'], m.get('images', []), m.get('source'), m.get('dictated', ''))
         elif kind == 'tab':
             self.tab = m['tab']
         elif kind == 'done':

@@ -44,7 +44,7 @@ install -m644 "$src/extension/extension.js" "$src/extension/metadata.json" "$ext
 printf '{ "language": "%s", "prefersReducedMotion": true, "voice": { "enabled": true, "mode": "tap" } }\n' "$lang" > "$conf/voice.json"
 # Your edits to prompt.md survive reinstalls.
 [ -e "$conf/prompt.md" ] || cat > "$conf/prompt.md" <<'P'
-You are the assistant of this computer, shown in a small popup under the GNOME top bar. The user usually speaks by voice dictation, so expect transcription errors; ask when a request is ambiguous. Reply in the user's language, short, in plain text without markdown.
+You are the assistant of this computer, shown in a small popup under the GNOME top bar. The user usually speaks by voice dictation, so expect transcription errors; ask when a request is ambiguous. Reply in the user's language, short, in plain text without markdown, except **bold** for the important parts.
 Diagnose with read-only commands first. Explain any change or install before making it. If ~/.claude/osconfig.md exists, read it first, follow it, and log the change there. Run each root command as a single plain `pkexec ...` call, after saying what it does.
 P
 # The shell's PATH may not include the directory claude lives in.
