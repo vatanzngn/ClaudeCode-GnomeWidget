@@ -21,6 +21,11 @@ Diagnose with read-only commands first. Explain any change or install before mak
 # the first one installed shows the folder trust question
 TERMINALS = (('ptyxis', '--new-window', '--'), ('kgx', '--'), ('gnome-terminal', '--'), ('xdg-terminal-exec',),
              ('konsole', '-e'), ('xterm', '-e'))
+# "we'll continue" saves a conversation; "continue" in an empty one picks it up
+SAVE_MARK = '<save-conversation/>'
+SAVE_PROMPT = f"""
+If the user says they will continue this conversation later ("we'll continue", "devam edeceğiz"), answer briefly and put {SAVE_MARK} at the very end of your reply. The app hides it and saves the conversation; "continue" in a new conversation brings it back."""
+CONTINUE_WORDS = {'continue', '/continue', 'devam', 'devam et', 'devam edelim'}
 SHELL_CHARS = set(';&|<>`$()\n\\')
 MEDIA_KEYS = 'org.gnome.settings-daemon.plugins.media-keys'
 # action -> (argument the shortcut runs, name shown in GNOME Settings)
@@ -94,6 +99,19 @@ def first_run():
                 f.write(text + '\n')
 
 
+def saved_session():
+    """The conversation put aside for later, while Claude Code still has its transcript."""
+    try:
+        with open(f'{CONF}/continue') as f:
+            session = f.read().strip()
+    except OSError:
+        return None
+    projects = f'{HOME}/.claude/projects'
+    found = session and os.path.isdir(projects) and any(
+        os.path.exists(f'{projects}/{d}/{session}.jsonl') for d in os.listdir(projects))
+    return session if found else None
+
+
 def image_url(data):
     """Any picture as a data URL the API accepts: at most 2000px a side and a few MB."""
     loader = GdkPixbuf.PixbufLoader()
@@ -134,7 +152,7 @@ class Chat:
         self.p = subprocess.Popen(
             [CLAUDE, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
              '--permission-mode', 'auto', '--permission-prompt-tool', 'stdio', '--model', model, '--effort', effort,
-             '--append-system-prompt', prompt, '--strict-mcp-config', *(['--resume', session] if session else [])],
+             '--append-system-prompt', prompt + SAVE_PROMPT, '--strict-mcp-config', *(['--resume', session] if session else [])],
             cwd=WORK, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         threading.Thread(target=self.read, daemon=True).start()
 
@@ -208,7 +226,15 @@ class Chat:
         if kind == 'assistant' and not m.get('parent_tool_use_id'):
             for block in m['message']['content']:
                 if block['type'] == 'text' and block['text'].strip():
-                    self.app.ui(type='ai', tab=self.tab, text=block['text'].strip())
+                    text = block['text'].strip()
+                    save = text.endswith(SAVE_MARK) and self.session
+                    text = text.removesuffix(SAVE_MARK).strip()
+                    if text:
+                        self.app.ui(type='ai', tab=self.tab, text=text)
+                    if save:
+                        with open(f'{CONF}/continue', 'w') as f:
+                            f.write(self.session)
+                        self.app.ui(type='step', tab=self.tab, text='Saved. Say "continue" in a new conversation.')
                 elif block['type'] == 'tool_use':
                     what = block['input'].get('description') or block['name']
                     self.app.ui(type='step', tab=self.tab, text=what)
@@ -683,6 +709,16 @@ class App(Gtk.Application):
     def said(self, text, images=(), source=None, dictated=''):
         """Speech goes to the tab on screen, even while Claude is still working."""
         self.ui(type='me', tab=self.tab, text=text, images=list(images))
+        empty = self.tab not in self.chats and self.tab not in self.sessions
+        if empty and text.strip().rstrip('.!').lower() in CONTINUE_WORDS and (session := saved_session()):
+            open_in = [*self.sessions.values(), *(c.session for c in self.chats.values())]
+            if session in open_in:
+                self.busy.discard(self.tab)
+                self.ui(type='idle', tab=self.tab)
+                self.ui(type='error', tab=self.tab, text='That conversation is still open here; continue it there.')
+                return
+            self.sessions[self.tab] = session  # chat() resumes it
+            self.ui(type='step', tab=self.tab, text='Continuing the saved conversation')
         self.busy.add(self.tab)
         try:
             self.chat(self.tab).send(tagged(text, source, dictated), images)

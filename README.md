@@ -84,7 +84,7 @@ Global, work from any application. Neither is set by default; choose your keys i
 | Open / hide (the microphone starts with it) | `Alt+Space` |
 | Open for typing, microphone off | `AltGr+Space` |
 
-Inside the popup:
+Inside the popup (`Alt` below means either Alt key, `AltGr` included):
 
 | Keys | Action |
 |---|---|
@@ -93,13 +93,19 @@ Inside the popup:
 | `Esc` | Stop a running answer |
 | `Alt+C` / `Alt+X` | New / delete conversation (also `+` / `×`) |
 | `Alt+←` / `Alt+→` | Previous / next conversation (also a horizontal swipe, or the mouse wheel over the top bar) |
+| `Alt+1` … `Alt+8` | Open that conversation |
+| `Alt` + mouse wheel | Switch conversations from anywhere in the popup |
 | `Ctrl+V` | Attach a copied picture, screenshot or image file |
 
 The conversation keys can be changed in the settings, where a microphone on / off key can also be set. Deleting the last conversation closes the popup.
 
 GNOME uses `Alt+Space` for the window menu by default; clear that shortcut first if you want it for open / hide.
 
-To change the model or effort, use the settings or type `/m opus`, `/e low` (a prefix is enough).
+To change the model or effort, use the settings or type `/m opus`, `/e low` (`/model` and `/effort` work too, and a prefix is enough: `/m s` is Sonnet, `/e m` is Medium).
+
+## Continuing later
+
+Say that you will continue later ("we'll continue", "devam edeceğiz") and Claude saves the conversation. In a new, empty conversation say or type `continue` (or `devam`) to pick it up with its history. Only the last saved one is kept.
 
 ## How voice works
 

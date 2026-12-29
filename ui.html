@@ -152,10 +152,10 @@ for(const [v,name] of Object.entries(MODELS))option('#models','model',name,null,
 for(const [v,name] of Object.entries(EFFORTS))option('#efforts','effort',name,null,v);
 for(const [v,name] of Object.entries(SENDS))option('#sends','send',name,null,v);
 apply();
-// "/m opus" and "/e low" typed in the text box
+// "/m opus" and "/e low" typed in the text box; "/model" and "/effort" work too
 function command(text,t){
- const m=/^\/(m|e)(?:\s+(\S*))?$/i.exec(text);if(!m)return false;
- const [key,all]=m[1].toLowerCase()==='m'?['model',MODELS]:['effort',EFFORTS],typed=(m[2]||'').toLowerCase();
+ const m=/^\/(m|e|model|effort)(?:\s+(\S*))?$/i.exec(text);if(!m)return false;
+ const [key,all]=m[1][0].toLowerCase()==='m'?['model',MODELS]:['effort',EFFORTS],typed=(m[2]||'').toLowerCase();
  // a first letter or prefix is enough; "m" means medium, "ma" max
  const v=typed&&Object.keys(all).find(k=>k.startsWith(typed));
  if(v)pick(t,key,v);
@@ -189,8 +189,12 @@ function drawKeys(){for(const row of document.querySelectorAll('.key')){const k=
 // window shortcuts live in ui.json; open/hide is a GNOME global one
 function bind(action,binding){
  if(!(action in prefs.local)){post({type:'key',action,binding});return}
+ binding=anyAlt(binding);
  for(const a in prefs.local)if(binding&&prefs.local[a]===binding)prefs.local[a]='';
  prefs.local[action]=binding;save();drawKeys()}
+// inside the popup the right Alt (AltGr) counts as Alt
+const anyAlt=b=>b.replace('<Mod5>','<Alt>');
+const isAlt=e=>e.key==='Alt'||e.key==='AltGraph';
 function bindingOf(e){
  let k=null;
  if(/^[a-z0-9]$/i.test(e.key))k=e.key.toLowerCase();
@@ -212,8 +216,11 @@ function run(action){
  if(action==='del'){$('#close').onclick();return}
  const next=cur+(action==='next'?1:-1);if(next>=0&&next<tabs.length)go(next)}
 addEventListener('keydown',e=>{if(grab){capture(e);return}
- const binding=bindingOf(e),action=binding&&Object.keys(prefs.local).find(a=>prefs.local[a]===binding);
- if(!action)return;e.preventDefault();e.stopPropagation();if(!e.repeat)run(action)},true);
+ const binding=anyAlt(bindingOf(e)||''),action=binding&&Object.keys(prefs.local).find(a=>anyAlt(prefs.local[a])===binding);
+ // Alt+1…8 opens that conversation; without one, AltGr+digit still types its symbol
+ const n=/^<Alt>[1-8]$/.test(binding)?Number(binding.slice(-1))-1:-1;
+ if(!action&&!(n>=0&&n<tabs.length))return;e.preventDefault();e.stopPropagation();if(e.repeat)return;
+ if(action)run(action);else go(n)},true);
 drawKeys();
 function ui(e){
  if(e.type==='fonts'){$('#font').append(...e.names.map(n=>new Option(n,n)));apply();return}
@@ -256,10 +263,10 @@ addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('#settings').hid
 // Enter sends from anywhere in the popup, not only from the text box
 addEventListener('keydown',e=>{if(e.key!=='Enter'||grab||!$('#settings').hidden||document.activeElement===input||document.activeElement.closest('.card'))return;
  e.preventDefault();if(!e.repeat)$('form').requestSubmit()});
-// Alt pressed and released on its own sends what was typed or said
+// Alt or AltGr pressed and released on its own sends what was typed or said
 let alt=false;
-addEventListener('keydown',e=>{alt=e.key==='Alt'&&!e.repeat&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&!grab},true);
-addEventListener('keyup',e=>{if(e.key!=='Alt'||!alt)return;alt=false;e.preventDefault();
+addEventListener('keydown',e=>{alt=isAlt(e)&&!e.repeat&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&!grab},true);
+addEventListener('keyup',e=>{if(!isAlt(e)||!alt)return;alt=false;e.preventDefault();
  if(prefs.send==='enter')return;
  if(mic.classList.contains('on')){sending=shown;post({type:'done'})}else $('form').requestSubmit()},true);
 addEventListener('blur',()=>alt=false);
@@ -268,12 +275,16 @@ addEventListener('keydown',e=>{if(grab||!$('#settings').hidden||document.activeE
  const paste=e.ctrlKey&&e.key.toLowerCase()==='v';
  if(paste||(!e.ctrlKey&&!e.altKey&&!e.metaKey&&(e.key.length===1||e.key==='Dead')))input.focus()});
 let swipe=0,locked=false,idle;
-let notch=0;
+let notch=0,stepped=0,held=false;
+addEventListener('keydown',e=>{if(isAlt(e))held=true},true);
+addEventListener('keyup',e=>{if(isAlt(e))held=false},true);
+addEventListener('blur',()=>held=false);
 pop.addEventListener('wheel',e=>{
  if(Math.abs(e.deltaX)<=Math.abs(e.deltaY)){
-  // a mouse wheel over the top bar switches conversations: down = previous
-  if(!$('#top').contains(e.target))return;
-  e.preventDefault();notch+=e.deltaY;if(Math.abs(notch)<30)return;
+  // a mouse wheel over the top bar, or anywhere with Alt held, switches conversations: down = previous
+  const withAlt=held||e.altKey;if(withAlt)alt=false; // releasing Alt must not send
+  if(!withAlt&&!$('#top').contains(e.target))return;
+  e.preventDefault();notch+=e.deltaY;if(Math.abs(notch)<30||e.timeStamp-stepped<120)return;stepped=e.timeStamp;
   const next=cur-Math.sign(notch);notch=0;if(next>=0&&next<tabs.length)go(next);return}
  e.preventDefault();clearTimeout(idle);idle=setTimeout(()=>{swipe=0;locked=false},180);
  if(locked)return;swipe+=e.deltaX;if(Math.abs(swipe)<60)return;
