@@ -11,7 +11,7 @@ Unofficial project, not affiliated with or endorsed by Anthropic.
   <img src="docs/approve.png" width="340" alt="Approving a command in the popup">
 </p>
 
-**Lives in your top bar.** A small ring sits in the corner of the GNOME bar; click it, or press your own global shortcut (for example Alt+Space), and the popup unrolls right under it. Press again to put it away. Conversations, sending and the microphone can all be driven from the keyboard.
+**Lives in your top bar.** A small ring sits in the corner of the GNOME bar; click it, or press your own [global shortcut](#shortcuts) (for example Alt+Space), and the popup unrolls right under it. Press again to put it away. Conversations, sending and the microphone can all be driven from the keyboard.
 
 ## Quick install
 
@@ -35,7 +35,7 @@ Then log out and back in, and click the ring in the top bar. If something is mis
 
 ## Features
 
-- Talk or type. Speech is sent after a two second pause, or at once when you tap Alt (or set Send to "Enter only" in the settings, and nothing is sent until you press Enter). It keeps listening while Claude works, and chimes and the top bar ring glows when an answer is ready.
+- Talk or type, and choose how speech is sent: automatically after a pause, or only when you press Enter. See [Sending what you say](#sending-what-you-say). It keeps listening while Claude works, and chimes and the top bar ring glows when an answer is ready.
 - Up to 8 conversations; swipe, scroll over the top bar or use the keyboard to switch.
 - Approve or deny actions right in the popup.
 - A ring in the top bar shows your 5-hour plan usage (hover for the number) and opens the popup. The settings show the 5-hour and weekly usage and when each resets.
@@ -64,22 +64,42 @@ The installer works for the current user only: no root, no packages.
 
 The first time, approve the folder trust question in the terminal that opens. Update with `git pull && ./install.sh`. Uninstall with `./uninstall.sh`, which also removes your settings and prompt.
 
-## Usage
+## Sending what you say
 
-| Action | How |
+Your words appear in the text box as you speak. The **Send** option in the settings decides when they go to Claude:
+
+| Send | What happens | Good for |
+|---|---|---|
+| **After a pause** (default) | The message is sent by itself after 2 seconds of silence. Tap Alt to send without waiting. | Short, hands-free questions |
+| **Enter only** | Nothing is sent until you press Enter. Pause and think as long as you like; the microphone keeps recording. A lone Alt tap does nothing. | Long messages, or checking and editing the text first |
+
+In both modes you can type in the same box, and Enter sends at once.
+
+## Shortcuts
+
+Global, work from any application. Neither is set by default; choose your keys in the settings.
+
+| Action | Suggested keys |
 |---|---|
-| Open / hide | Click the ring, or set a global shortcut in the settings |
-| Open for typing, mic off | Set a global shortcut in the settings |
-| New / delete conversation | `+` / `×`, or Alt+C / Alt+X |
-| Previous / next conversation | Alt+← / Alt+→, a horizontal swipe, or the mouse wheel over the top bar |
-| Send | Enter, anywhere in the popup |
-| Stop a running answer | Esc |
-| Attach a picture | `Ctrl+V` (a copied picture, screenshot or image file) |
-| Change model or effort | Settings, or type `/m opus`, `/e low` (a prefix is enough) |
+| Open / hide (the microphone starts with it) | `Alt+Space` |
+| Open for typing, microphone off | `AltGr+Space` |
 
-Window shortcuts can be changed in the settings, where a microphone shortcut can also be set. Deleting the last conversation closes the popup.
+Inside the popup:
 
-GNOME uses Alt+Space for the window menu by default; clear that shortcut first if you want it for open / hide.
+| Keys | Action |
+|---|---|
+| `Enter` | Send |
+| `Alt` (tap) | Send now, in "After a pause" mode |
+| `Esc` | Stop a running answer |
+| `Alt+C` / `Alt+X` | New / delete conversation (also `+` / `×`) |
+| `Alt+←` / `Alt+→` | Previous / next conversation (also a horizontal swipe, or the mouse wheel over the top bar) |
+| `Ctrl+V` | Attach a copied picture, screenshot or image file |
+
+The conversation keys can be changed in the settings, where a microphone on / off key can also be set. Deleting the last conversation closes the popup.
+
+GNOME uses `Alt+Space` for the window menu by default; clear that shortcut first if you want it for open / hide.
+
+To change the model or effort, use the settings or type `/m opus`, `/e low` (a prefix is enough).
 
 ## How voice works
 
